@@ -1,0 +1,25 @@
+# ── 依赖与构建产物（约 1.46 GB，绝不能进仓库）──
+node_modules/
+dist/
+
+# ── 中间产物与废弃文件 ──
+_intermediate/
+_trash_*/
+*.tmp
+
+# ── 日志 ──
+*.log
+
+# ── 编辑器 / 系统 ──
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ── 用户本地数据（绝不入库）──
+config.json
+*.local
+
+# 构建/验收过程产生的临时日志
+app/_*.txt

@@ -1,0 +1,609 @@
+[
+  {
+    "name": "虚 耗",
+    "cat": "系统",
+    "stars": "████",
+    "po": "气不继，形已散",
+    "kw": [
+      "java.lang.OutOfMemoryError",
+      "Could not reserve enough space",
+      "1048576KB object heap",
+      "Java heap space"
+    ],
+    "title": "内存耗尽，撑不住这方世界",
+    "txt": "游戏要的内存超过了你给它的额度。多半不是游戏本身的问题，是你给得太少，或者别的程序抢了太多。",
+    "steps": [
+      "启动器里把内存改成「自动配置」，别手填",
+      "关掉浏览器/微信等吃内存大户再启动",
+      "仍崩就关掉光影试一次——光影最吃内存"
+    ],
+    "bz": "kan",
+    "sev": "critical",
+    "en": "MEMORY"
+  },
+  {
+    "name": "相 冲",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "两物同堂，必有一伤",
+    "kw": [
+      "DuplicateModsFoundException",
+      "Found duplicate mods",
+      "Multiple entries with same mod ID",
+      "Duplicate mod"
+    ],
+    "title": "两个模组抢同一块地盘",
+    "txt": "同类功能的模组装重了。优化类最爱撞（Rubidium 与 Embeddium 就是典型的一对），这类冲突十有八九。",
+    "steps": [
+      "看崩溃信息里 Suspected Mod 那一栏，优先怀疑它",
+      "同类功能的模组只留一个，尤其优化类",
+      "一次只加一个模组，加完能进再继续加"
+    ],
+    "bz": "zhen",
+    "sev": "conflict",
+    "en": "MOD CONFLICT"
+  },
+  {
+    "name": "浸 染",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "清波忽浊，源头有泥",
+    "kw": [
+      "SINYTRA CONNECTOR IS PRESENT",
+      "Connector is present",
+      "instance tainted by mods",
+      "tainted by mods",
+      "Please do not reach out for Embeddium support"
+    ],
+    "title": "核心被第三方改写了",
+    "txt": "检测到 Sinytra Connector 或 Embeddium 被其他模组「污染」——它们改了底层代码，出问题不一定是自己的锅。这类报告的第一屏就会写明。",
+    "steps": [
+      "先按提示移除被点名的模组（常见是 oculus / cullleaves / voxy / embeddium_extra）",
+      "报 Embeddium 官方问题前，务必先确认这些模组已移除",
+      "Connector 会在最开头自报家门，看到这行就知道元凶在这条线上"
+    ],
+    "bz": "kun",
+    "sev": "warning",
+    "en": "MODDED CORE"
+  },
+  {
+    "name": "越 界",
+    "cat": "系统",
+    "stars": "████",
+    "po": "尺短量长，反受其殃",
+    "kw": [
+      "IndexOutOfBoundsException",
+      "out of bounds for length",
+      "ArrayIndexOutOfBoundsException",
+      "StringIndexOutOfBounds"
+    ],
+    "title": "某处取数超出了范围",
+    "txt": "程序想拿第 N 个元素，但那个位置只有 M 个。多半是模组之间数据格式对不上——堆栈里如果带 {re:mixin}，基本是注入改写惹的祸。",
+    "steps": [
+      "看堆栈里第一个属于你认得的模组包名，那才是真凶",
+      "看到 {re:mixin} 标记就优先怀疑光影/优化类模组",
+      "回退到能进游戏的上个版本，逐个加回模组定位"
+    ],
+    "bz": "zhen",
+    "sev": "conflict",
+    "en": "INDEX ERROR"
+  },
+  {
+    "name": "断 链",
+    "cat": "加载器",
+    "stars": "████",
+    "po": "有所凭而无所附",
+    "kw": [
+      "Missing or unsupported mandatory dependencies",
+      "requires any version of",
+      "Mod requires",
+      "ModSortingException",
+      "ModResolutionException",
+      "Missing mandatory dependencies"
+    ],
+    "title": "缺了脚下的那一环",
+    "txt": "某个模组依赖另一个模组，而那个没装、或版本对不上。加载器之间靠依赖串起来，链子断一节整条都动不了。",
+    "steps": [
+      "崩溃信息里会点名缺哪个，看清名字去装",
+      "注意版本要求：Fabric 模组不能装 Forge 实例，反之亦然",
+      "装完重启，别只重进存档"
+    ],
+    "bz": "kun",
+    "sev": "conflict",
+    "en": "DEPENDENCY"
+  },
+  {
+    "name": "迷 阵",
+    "cat": "加载器",
+    "stars": "████",
+    "po": "旧法失效，新法未立",
+    "kw": [
+      "Mixin apply failed",
+      "mixin apply",
+      "InvalidInjectionException",
+      "Critical injection failure",
+      "MixinTransformerError"
+    ],
+    "title": "注入失败，模组进不了门",
+    "txt": "Mixin（混入）是把代码塞进原版游戏的手法，对版本极其敏感。加载器或游戏版本一变，注入点就对不上了。",
+    "steps": [
+      "确认游戏版本和加载器版本是模组作者支持的组合",
+      "降级或升级该模组到适配你版本的版本号",
+      "一次只改一个变量，改完立刻试"
+    ],
+    "bz": "xun",
+    "sev": "conflict",
+    "en": "MIXIN FAILURE"
+  },
+  {
+    "name": "逆 时",
+    "cat": "系统",
+    "stars": "████",
+    "po": "用昨日之器，开今日之锁",
+    "kw": [
+      "UnsupportedClassVersionError",
+      "class file version",
+      "J9VMInternals",
+      "OpenJ9 is not supported",
+      "OpenJ9 is incompatible",
+      "Corrupted class file",
+      "has been compiled by a more recent version",
+      "Open J9 is not supported"
+    ],
+    "title": "Java 版本对不上",
+    "txt": "游戏要一个 Java 版本，机器上跑着另一个。1.16 及以下用 Java 8，1.17 以后要 Java 17 以上。OpenJ9 基本不兼容。",
+    "steps": [
+      "启动器里打开「自动决定 Java」并保持开启",
+      "关掉手动指定的旧 Java 试一次",
+      "仍报错就下最新版 JDK 17+ 重装"
+    ],
+    "bz": "qian",
+    "sev": "critical",
+    "en": "JAVA VERSION"
+  },
+  {
+    "name": "埋 骨",
+    "cat": "存档",
+    "stars": "████",
+    "po": "旧事已坏，重土难辨",
+    "kw": [
+      "Exception reading *\\level.dat",
+      "ZipException: invalid distance too far back",
+      "Loading NBT data",
+      "level.dat",
+      "Corrupted world",
+      "Corrupt region file",
+      "Corrupted region file"
+    ],
+    "title": "存档骨架已碎",
+    "txt": "存档数据读不出来了，通常是断电/强退/磁盘异常所致。地图本身多半还在，坏的是索引。",
+    "steps": [
+      "先整个备份存档文件夹，别急着删",
+      "删除存档目录里的 level.dat",
+      "把 level.dat_old 改名成 level.dat 再进图",
+      "仍报错就用 NBT 编辑器修"
+    ],
+    "bz": "gen",
+    "sev": "critical",
+    "en": "WORLD DATA"
+  },
+  {
+    "name": "障 目",
+    "cat": "系统",
+    "stars": "████",
+    "po": "窗牖不明，四象失色",
+    "kw": [
+      "GL_OUT_OF_MEMORY",
+      "Couldn't set pixel format",
+      "Pixel format not accelerated",
+      "does not appear to support OpenGL",
+      "earlyWindowSkipGLVersions",
+      "OpenGL error"
+    ],
+    "title": "显卡或显存顶不住",
+    "txt": "驱动太旧，或材质包/光影开太狠把显存撑爆了。画面类问题多半出在这儿。",
+    "steps": [
+      "去官网下最新显卡驱动",
+      "降材质包分辨率，或换轻量光影",
+      "N卡到控制面板把 Minecraft 恢复默认设置"
+    ],
+    "bz": "li",
+    "sev": "critical",
+    "en": "GRAPHICS"
+  },
+  {
+    "name": "名 讳",
+    "cat": "系统",
+    "stars": "████",
+    "po": "名中有忌，路便不通",
+    "kw": [
+      "net.fabricmc.loader.impl.launch.knot.KnotClient",
+      "Non [a-z0-9_.-] character in namespace",
+      "Invalid paths argument, contained no existing paths",
+      ".DS_Store"
+    ],
+    "title": "路径犯了忌讳",
+    "txt": "游戏路径里有中文或特殊字符。Java 对编码敏感，一个「中」字就能让加载器认不出自己。",
+    "steps": [
+      "把游戏整个移到纯英文路径，如 D:\\mc",
+      "检查有没有把 libraries 文件夹漏搬",
+      "macOS 顺手删掉目录里的 .DS_Store"
+    ],
+    "bz": "xun",
+    "sev": "info",
+    "en": "PATH ENCODING"
+  },
+  {
+    "name": "伪 币",
+    "cat": "系统",
+    "stars": "████",
+    "po": "以其昭昭，疑其混混",
+    "kw": [
+      "signer information does not match signer information of other classes in the same package",
+      "File verification failed",
+      "Invalid JAR",
+      "wrong signature"
+    ],
+    "title": "游戏文件对不上号",
+    "txt": "文件校验没过——下载不完整或被改动过。启动器的补全功能能重下损坏的部分。",
+    "steps": [
+      "启动器点「补全文件」重下（PCL2：版本设置 → 补全文件）",
+      "还不行就重装游戏本体",
+      "别从第三方网站下游戏文件"
+    ],
+    "bz": "qian",
+    "sev": "warning",
+    "en": "FILE VERIFY"
+  },
+  {
+    "name": "寇",
+    "cat": "系统",
+    "stars": "████",
+    "po": "关门拒客，非我之过",
+    "kw": [
+      "failed to create a child event loop",
+      "child event loop",
+      "unable to create new native thread"
+    ],
+    "title": "有东西挡在门外",
+    "txt": "防火墙、杀毒软件、VPN 在拦游戏创建网络线程。Avast、McAfee 这类和游戏抢底层网络的软件最常出事。",
+    "steps": [
+      "临时关掉杀毒软件再启动试一次",
+      "关掉加速器或 VPN 再试",
+      "把 Java 加进防火墙白名单，长期放行"
+    ],
+    "bz": "kan",
+    "sev": "critical",
+    "en": "BLOCKED"
+  },
+  {
+    "name": "空 囊",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "囊大而无物，徒增其重",
+    "kw": [
+      "Maybe try a lower resolution resourcepack",
+      "resourcepack"
+    ],
+    "title": "资源包太重",
+    "txt": "材质包体积或分辨率超出显卡承受范围。游戏自己会提醒你降分辨率——这句提示本身就说明它认出这问题了。",
+    "steps": [
+      "材质包换低分辨率版本",
+      "或摘掉材质包用原版跑一次",
+      "确认能进再一点点加回来"
+    ],
+    "bz": "dui",
+    "sev": "warning",
+    "en": "RESOURCE PACK"
+  },
+  {
+    "name": "渊 薮",
+    "cat": "系统",
+    "stars": "████",
+    "po": "书卷散失，学问不存",
+    "kw": [
+      "contained no existing paths",
+      "libraries\\net\\minecraft",
+      "Couldn't find any version",
+      "Failed to load libraries"
+    ],
+    "title": "游戏库文件缺失",
+    "txt": "多半是搬游戏时只挪了 versions，没把 libraries 一起搬走。文件在，路径指向了虚空。",
+    "steps": [
+      "把 libraries 文件夹整个复制到新位置",
+      "或在启动器里开启版本隔离重装一份同版本",
+      "别手动改启动参数"
+    ],
+    "bz": "kan",
+    "sev": "critical",
+    "en": "MISSING FILES"
+  },
+  {
+    "name": "悬 机",
+    "cat": "系统",
+    "stars": "████",
+    "po": "久候不至，心逐寸断",
+    "kw": [
+      "Watchdog",
+      "Client shutdown from post-main",
+      "ServerWatchdog",
+      "A single server tick took",
+      "running for over"
+    ],
+    "title": "卡死被看门狗掐断",
+    "txt": "游戏卡在某一步超过时限，Watchdog 主动把它掐了。底层原因可能是某个模组死循环，也可能是显卡驱动没响应。",
+    "steps": [
+      "看崩溃前最后一个动作是什么，那多半是元凶",
+      "关掉光影和大型整合包的其他模组再试",
+      "回退显卡驱动到上一个稳定版（不只是升级）"
+    ],
+    "bz": "gen",
+    "sev": "warning",
+    "en": "TIMEOUT"
+  },
+  {
+    "name": "失 和",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "同室操戈，各持一端",
+    "kw": [
+      "ModLoaderException",
+      "LoadingFailedException",
+      "Failed to load mod",
+      "incompatible mod set",
+      "version is not compatible",
+      "requires fabric-api",
+      "requires forge"
+    ],
+    "title": "模组之间版本不兼容",
+    "txt": "两个模组对同一个依赖的版本要求不同，一个要新版一个要老版，物理上没法共存。",
+    "steps": [
+      "找冲突的两个模组名（通常直接写在报错里）",
+      "去作者主页看它们声明的依赖版本范围",
+      "多数情况删掉其中功能重复的那个更省事"
+    ],
+    "bz": "zhen",
+    "sev": "conflict",
+    "en": "VERSION CONFLICT"
+  },
+  {
+    "name": "焦 土",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "寸草不生，寸木不生",
+    "kw": [
+      "Failed to load model",
+      "Unable to load model",
+      "Missing model",
+      "ModelLoader"
+    ],
+    "title": "模型或材质缺失",
+    "txt": "模组引用的方块/物品模型文件不在，或被别的模组顶掉了。常见于删模组不删配置、或资源包冲突。",
+    "steps": [
+      "先删掉可疑模组的 config 文件夹再试",
+      "关掉所有资源包和光影",
+      "确认模组包完整（别手动解压过 jar）"
+    ],
+    "bz": "li",
+    "sev": "warning",
+    "en": "ASSET"
+  },
+  {
+    "name": "遥 断",
+    "cat": "Mod",
+    "stars": "████",
+    "po": "音信不通，两地相悬",
+    "kw": [
+      "Connection reset",
+      "Internal Exception",
+      "disconnect",
+      "Packet handling",
+      "NetworkException",
+      "Timed out"
+    ],
+    "title": "联机时断连",
+    "txt": "网络层出的问题。可能是模组同步异常，也可能是延迟/丢包，或服务器版本和客户端不一致。",
+    "steps": [
+      "先关掉光影和大型资源包，联机带宽敏感",
+      "确认客户端和服务器游戏版本、加载器完全一致",
+      "换个网络环境试，排除是本地网络问题"
+    ],
+    "bz": "xun",
+    "sev": "warning",
+    "en": "CONNECTION"
+  },
+  {
+    "name": "尘 垢",
+    "cat": "存档",
+    "stars": "████",
+    "po": "积尘满室，步履维艰",
+    "kw": [
+      "Cannot join world",
+      "world is in an invalid state",
+      "Chunk loading",
+      "Cannot deserialize",
+      "corrupted chunk"
+    ],
+    "title": "存档区块损坏",
+    "txt": "某个区块的数据坏了，通常是存档被非正常关闭或内存不够写盘时崩了。范围往往只是一小块区域。",
+    "steps": [
+      "先备份整个存档",
+      "用 MCEdit / MCA Selector 删掉报错的区块",
+      "删之前确认那块区域对你不重要"
+    ],
+    "bz": "gen",
+    "sev": "critical",
+    "en": "WORLD DATA"
+  },
+  {
+    "name": "解 囊",
+    "bz": "kun",
+    "cat": "Mod",
+    "po": "破囊而出，反致其亡",
+    "kw": [
+      "Extracted mod jars found, loading will NOT continue",
+      "The directories below appear to be extracted jar files",
+      "Extracted mod jars found"
+    ],
+    "title": "有人把模组从 jar 解压成了文件夹",
+    "txt": "mods 目录里出现了和 jar 同名的文件夹。游戏只认 jar，解压出来的文件夹它会当成一个非法模组，于是直接拒绝启动。这是新手自己整理模组时最常犯的。",
+    "steps": [
+      "看报错里点名的是哪个文件夹，把那个文件夹整个删掉",
+      "重新下载该模组的 .jar 版放进去",
+      "检查 mods 里有没有「xxx.jar」和「xxx」文件夹同名的，有就是它"
+    ],
+    "sev": "critical",
+    "en": "BAD INSTALL"
+  },
+  {
+    "name": "残 简",
+    "bz": "kan",
+    "cat": "Mod",
+    "po": "书页残缺，难成全卷",
+    "kw": [
+      "zip END header not found",
+      "invalid LOC header",
+      "ZipException: zip END header not found"
+    ],
+    "title": "模组文件损坏或没下全",
+    "txt": "jar 压缩包结构不完整。要么下载中断了，要么杀毒软件正在占用这个文件。",
+    "steps": [
+      "按报错点名的那个模组，重新下载一份替换掉",
+      "顺手扫一眼 mods 目录，有没有 0 字节的 jar",
+      "关掉杀毒软件的实时防护再下载一次，若好了就是它拦的"
+    ],
+    "sev": "critical",
+    "en": "CORRUPT JAR"
+  },
+  {
+    "name": "旧 典",
+    "bz": "zhen",
+    "cat": "Mod",
+    "po": "旧章难合新制",
+    "kw": [
+      "NoSuchMethodError",
+      "NoSuchFieldError"
+    ],
+    "title": "模组版本和游戏版本对不上",
+    "txt": "模组要调用的一个方法，在当前游戏版本里已经不存在了——典型的拿旧版模组装新游戏，或反过来。报错里那个类名就是线索。",
+    "steps": [
+      "拿报错里的类名去搜，看这个模组标称支持哪些游戏版本",
+      "换成对得上你游戏版本的模组版本，或者回退游戏版本",
+      "应急就先把它移出 mods，能不能进游戏再说"
+    ],
+    "sev": "conflict",
+    "en": "INCOMPATIBLE"
+  },
+  {
+    "name": "错 杂",
+    "bz": "xun",
+    "cat": "Mod",
+    "po": "册页错杂，注不能解",
+    "kw": [
+      "nightconfig",
+      "Not enough data available",
+      "ParsingException: Not enough data available"
+    ],
+    "title": "模组的配置文件坏了",
+    "txt": "整合包和模组常用 .toml 存配置。写坏了（被别的工具截断、手改错了）就读不出来。nightconfig 是这类模组普遍用的配置库。",
+    "steps": [
+      "进 config 文件夹，把报错点名的那份 .toml 改名成 .toml.bak",
+      "重启游戏，它会自己生成一份新的",
+      "先整个备份 config 文件夹——里面可能有你调好的参数"
+    ],
+    "sev": "info",
+    "en": "CONFIG CORRUPT"
+  },
+  {
+    "name": "过 载",
+    "bz": "li",
+    "cat": "加载器",
+    "po": "舟已满载，桨无所施",
+    "kw": [
+      "maximum id range exceeded",
+      "id range exceeded"
+    ],
+    "title": "模组装太多，加载器分配不下序号",
+    "txt": "老版本加载器给模组分配 ID 序号的范围是有限的，装太多就会溢出。多见于整合包堆料。",
+    "steps": [
+      "先移除用不上的模组，再启动",
+      "升级加载器版本能抬高这个上限",
+      "这个报错多出现在老 Forge 整合包上"
+    ],
+    "sev": "info",
+    "en": "MOD LIMIT"
+  },
+  {
+    "name": "异 名",
+    "bz": "xun",
+    "cat": "Mod",
+    "po": "名中有异，器不肯受",
+    "kw": [
+      "Invalid module name",
+      "is not a Java identifier"
+    ],
+    "title": "模组文件名带了不支持的字符",
+    "txt": "jar 的文件名里有中文、空格或特殊符号，Java 的模块名不允许。",
+    "steps": [
+      "按报错点名的那个 jar 改名，只留字母数字和下划线横线",
+      "改完刷新资源包（有些启动器需要）再启动"
+    ],
+    "sev": "info",
+    "en": "FILENAME"
+  },
+  {
+    "name": "重 键",
+    "bz": "kun",
+    "cat": "Mod",
+    "po": "一键两书，后书覆前",
+    "kw": [
+      "Found multiple arguments for option",
+      "asked for only one"
+    ],
+    "title": "配置里同一个键写了两遍",
+    "txt": "json / toml 配置里同一个选项出现了两次，后面的覆盖前面的，加载器直接报错。",
+    "steps": [
+      "找到报错点名的那个配置文件，把重复的那一行删掉",
+      "这多半是整合包作者改配置时留下的"
+    ],
+    "sev": "info",
+    "en": "CONFIG DUPLICATE"
+  },
+  {
+    "name": "孤 楼",
+    "bz": "gen",
+    "cat": "Mod",
+    "po": "楼自孤建，无所依傍",
+    "kw": [
+      "IllegalStateException: Not Building!",
+      "Not Building!"
+    ],
+    "title": "某个模组自己内部状态错了",
+    "txt": "这是模组自己的逻辑报错了，不是别的模组连累的。看堆栈里第一个属于模组的包名。",
+    "steps": [
+      "看堆栈里第一个认得出的模组包名，那就是它",
+      "先把它移出 mods，能进游戏就确定是它",
+      "重装一份干净的，问题多半消失"
+    ],
+    "sev": "info",
+    "en": "MOD BUG"
+  },
+  {
+    "name": "混 器",
+    "bz": "kun",
+    "cat": "加载器",
+    "po": "两器并用，两败俱伤",
+    "kw": [
+      "ModLauncher is not available"
+    ],
+    "title": "Forge 和 Fabric 的模组混装了",
+    "txt": "两个加载器的模组放在同一个 mods 文件夹里。装的时候按哪个加载器起的很关键，混了必炸。",
+    "steps": [
+      "确认你这个实例用的是哪个加载器（看版本文件夹名）",
+      "把另一边的模组全部从 mods 拿走",
+      "别把两个版本的模组 jar 混在同一个文件夹里"
+    ],
+    "sev": "conflict",
+    "en": "LOADER MISMATCH"
+  }
+]

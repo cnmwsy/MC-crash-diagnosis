@@ -1,0 +1,57 @@
+{
+  "name": "block-smart-analyzer",
+  "version": "0.9.5",
+  "description": "Minecraft 智能诊断工具 · 内置算卦先生推演体验",
+  "main": "main.js",
+  "productName": "方块智算",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "author": "古月文心",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.mc.guaguo",
+    "productName": "方块智算",
+    "copyright": "Copyright © 2026 古月文心 · 语料源自 crashmc.com（GlobeMC / 河豚分析，GFDL 1.3）",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "renderer.js",
+      "mod-locator.js",
+      "divine.js",
+      "gua.json",
+      "assets/char.png",
+      "assets/bg.jpg",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "方块智算-Minecraft崩溃诊断工具-免安装-${version}.exe"
+    },
+    "nsis": {
+      "artifactName": "方块智算-Minecraft崩溃诊断工具-${version}.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": false,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

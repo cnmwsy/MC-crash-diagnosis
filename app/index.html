@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Minecraft 崩溃诊断终端</title>
+<style>
+/* ═══════════════════════════════════════════════════════════
+   黑金工业风 · Minecraft 调试终端 · 横屏桌面布局 1100×750
+   底：冷调近黑    主：鎏金    红石：#ff4d3a
+   刻意避开紫蓝塑料科技风 —— 用金属灰 + 鎏金 + 红石红
+   ═══════════════════════════════════════════════════════════ */
+:root{
+  --bg:#08090b;        --bg2:#0e1013;      --panel:#121519;    --panel2:#171b21;
+  --line:#2a3038;      --line2:#3d4550;
+  --gold:#c9a227;      --gold-lt:#f0c14b;  --gold-dim:#8a6f1c;
+  --txt:#d8dde3;       --txt-dim:#8b95a1;   --txt-faint:#5a636e;
+  --critical:#ff4d3a;  --conflict:#ff9e3d;  --warning:#f0c14b;  --info:#8fa3b8;
+  --redstone:#ff4d3a;
+  --mono:"Consolas","SF Mono","Menlo",monospace;
+  --sans:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+/* 必须放在最后：.ph-box{display:flex} 的优先级高于 UA 的 [hidden]{display:none}，
+   否则占位框和真实内容会同时显示 */
+[hidden]{display:none !important}
+html,body{height:100%;overflow:hidden}
+body{
+  background:var(--bg); color:var(--txt); font-family:var(--sans);
+  position:relative;
+}
+/* 蓝图网格底纹：工业感 */
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;
+  background-image:
+    linear-gradient(rgba(201,162,39,.028) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(201,162,39,.028) 1px,transparent 1px);
+  background-size:32px 32px;
+}
+/* 顶部金色微光 */
+body::after{
+  content:"";position:fixed;top:-40%;left:50%;transform:translateX(-50%);
+  width:120%;height:70%;z-index:0;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 50%,rgba(201,162,39,.07),transparent 62%);
+}
+
+/* ══ 应用骨架：顶栏 / 三栏主体 / 底部日志坞 ══ */
+#app{
+  position:relative;z-index:2;height:100vh;
+  display:flex;flex-direction:column;
+  padding:0 14px 10px;min-width:0;
+}
+/* 长中文句和长路径必须能断行，否则会顶出可视区被切掉 */
+#app p,#app h2,.src-card .fp,.evid,.code .tx,.fix li,.note{
+  overflow-wrap:anywhere;word-break:break-word;
+}
+
+/* ───────── 顶栏 ───────── */
+.topbar{display:flex;align-items:center;gap:11px;padding:11px 2px 9px;flex:none}
+.cube{
+  width:30px;height:30px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--gold-dim);border-radius:2px;color:var(--gold);
+  font-size:15px;background:linear-gradient(180deg,rgba(201,162,39,.16),transparent);
+  box-shadow:0 0 14px rgba(201,162,39,.16);
+}
+.brand .t1{font-family:var(--mono);font-size:14px;letter-spacing:.24em;color:var(--gold)}
+.brand .t2{font-size:10.5px;color:var(--txt-dim);letter-spacing:.14em;margin-top:2px}
+.hstat{
+  margin-left:auto;display:flex;align-items:center;gap:10px;
+}
+.pill{
+  font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--txt-faint);
+  border:1px solid var(--line);padding:3px 8px;border-radius:2px;white-space:nowrap;
+}
+.pill.gold{color:var(--gold);border-color:var(--gold-dim)}
+.ver{font-family:var(--mono);font-size:10.5px;color:var(--txt-faint);
+  border:1px solid var(--line);padding:3px 7px;border-radius:2px;letter-spacing:.1em}
+
+/* ───────── 红石能量条 ───────── */
+.power{
+  height:2px;background:var(--line);border-radius:1px;overflow:hidden;margin-bottom:9px;
+  position:relative;flex:none;
+}
+.power i{
+  position:absolute;inset:0;display:block;border-radius:1px;
+  background:linear-gradient(90deg,transparent,var(--gold-dim) 30%,var(--gold-lt) 50%,var(--gold-dim) 70%,transparent);
+  background-size:200% 100%;
+  animation:flow 3.2s linear infinite;
+}
+@keyframes flow{from{background-position:200% 0}to{background-position:-200% 0}}
+.power.live i{background:linear-gradient(90deg,transparent,var(--redstone) 35%,#ff8a7a 50%,var(--redstone) 65%,transparent);
+  background-size:200% 100%;animation-duration:1s}
+
+/* ══ 三栏主体 ══ */
+.work{
+  flex:1;min-height:0;
+  display:grid;grid-template-columns:288px minmax(0,1fr) 386px;
+  gap:11px;
+}
+.col{
+  min-height:0;min-width:0;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,var(--panel),var(--bg2));
+  border:1px solid var(--line);border-radius:2px;
+  position:relative;overflow:hidden;
+}
+/* 四角标记，工业图纸感 */
+.col::before,.col::after{
+  content:"";position:absolute;width:9px;height:9px;border:1px solid var(--gold-dim);opacity:.65;z-index:3;
+}
+.col::before{top:-1px;left:-1px;border-right:0;border-bottom:0}
+.col::after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+
+.colhd{
+  flex:none;display:flex;align-items:center;gap:8px;padding:6px 11px;
+  border-bottom:1px solid var(--line);
+  font-family:var(--mono);font-size:10px;letter-spacing:.2em;color:var(--gold-dim);
+  background:rgba(0,0,0,.25);
+}
+.colhd .ix{
+  width:16px;height:16px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--gold-dim);color:var(--gold);font-size:9.5px;border-radius:2px;
+}
+.colhd .tag{
+  margin-left:auto;font-size:9px;letter-spacing:.12em;color:var(--txt-faint);
+  border:1px solid var(--line);padding:2px 6px;border-radius:2px;
+}
+.colbody{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:12px}
+.colbody::-webkit-scrollbar{width:8px;height:8px}
+.colbody::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+.colbody::-webkit-scrollbar-track{background:transparent}
+
+/* 空态占位：避免大面积空白，同时告诉用户"这里会有什么" */
+.ph-box{
+  flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:20px 16px;color:var(--txt-faint);
+}
+.ph-box .ic{
+  width:38px;height:38px;border:1px solid var(--line2);border-radius:2px;margin-bottom:12px;
+  display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--gold-dim);
+  background:linear-gradient(180deg,rgba(201,162,39,.08),transparent);
+}
+.ph-box .t{font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;color:var(--txt-dim)}
+.ph-box .s{font-family:var(--mono);font-size:10px;letter-spacing:.1em;margin-top:7px;line-height:2;color:var(--txt-faint)}
+
+/* ───────── 截图区 ───────── */
+.shot{
+  border:1px dashed var(--line2);border-radius:2px;padding:8px 10px;text-align:center;
+  cursor:pointer;transition:.22s;background:rgba(0,0,0,.28);position:relative;overflow:hidden;
+}
+.shot:hover,.shot.on{border-color:var(--gold-dim);background:rgba(201,162,39,.045)}
+.shot-idle .cam{font-size:16px;opacity:.5;margin-bottom:3px}
+.shot-idle .s1{font-size:12.5px;letter-spacing:.04em}
+.shot-idle .s2{font-size:10px;color:var(--txt-dim);margin-top:3px}
+.shot-has{display:none}
+.shot.filled .shot-idle{display:none}
+.shot.filled .shot-has{display:block}
+.shot-has img{
+  max-width:100%;max-height:118px;object-fit:contain;border:1px solid var(--line2);
+  border-radius:2px;background:#000;
+}
+.sh-meta{display:flex;align-items:center;gap:8px;margin-top:9px;
+  font-family:var(--mono);font-size:10px;color:var(--txt-dim)}
+.sh-meta span{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sh-meta button{
+  font-family:var(--mono);font-size:10px;color:var(--txt-faint);background:transparent;
+  border:1px solid var(--line);padding:3px 7px;border-radius:2px;cursor:pointer;flex:none;
+}
+.sh-meta button:hover{color:var(--critical);border-color:var(--critical)}
+.note{
+  margin-top:7px;font-size:10.5px;color:var(--txt-dim);line-height:1.55;
+  padding-left:9px;border-left:2px solid var(--gold-dim);
+}
+.note em{color:var(--gold-lt);font-style:normal}
+.sec-h{
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.22em;color:var(--gold-dim);margin-bottom:6px;
+}
+/* 诊断完成后的确认标记 */
+.okmark{
+  width:16px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid rgba(90,208,122,.5);border-radius:2px;color:#5ad07a;font-size:10px;
+}
+
+/* ───────── 四路数据源 ───────── */
+/* 左栏三段式：截图固定 / 数据源自适应 / 按钮固定 */
+.colstack{flex:1;min-height:0;display:flex;flex-direction:column;padding:8px}
+.blk{flex:none}
+.blk-src{flex:1;min-height:0;overflow-y:auto;margin-top:9px;padding-top:9px;
+  border-top:1px solid var(--line)}
+.blk-src::-webkit-scrollbar{width:6px}
+.blk-src::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+.blk-act{margin-top:11px;padding-top:11px;border-top:1px solid var(--line)}
+.srcs{list-style:none;margin-top:5px}
+.srcs li{
+  display:flex;align-items:center;gap:8px;padding:6px 0;font-size:11.5px;
+  border-bottom:1px solid rgba(42,48,56,.5);
+}
+.srcs li:last-child{border-bottom:0}
+.mk{
+  font-family:var(--mono);font-size:11px;width:16px;height:16px;flex:none;
+  display:flex;align-items:center;justify-content:center;border-radius:2px;
+}
+.mk.ok{color:#5ad07a;border:1px solid rgba(90,208,122,.35)}
+.mk.no{color:var(--txt-faint);border:1px solid var(--line)}
+.mk.wait{color:var(--warning);border:1px solid rgba(240,193,75,.4)}
+.srcs .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srcs .st{font-family:var(--mono);font-size:9.5px;color:var(--txt-faint);flex:none;
+  max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srcs .st.ok{color:#5ad07a}
+.srcs .st.no{color:var(--txt-faint)}
+
+/* ───────── 主按钮 ───────── */
+.go{
+  width:100%;padding:11px 10px;margin-top:0;cursor:pointer;font-family:var(--sans);
+  background:linear-gradient(180deg,rgba(201,162,39,.15),rgba(201,162,39,.04));
+  border:1px solid var(--gold-dim);border-radius:2px;color:var(--gold);
+  transition:.22s;position:relative;overflow:hidden;
+}
+.go:hover{box-shadow:0 0 26px rgba(201,162,39,.2);background:linear-gradient(180deg,rgba(201,162,39,.24),rgba(201,162,39,.07))}
+.go:active{transform:scale(.99)}
+.go:disabled{opacity:.3;cursor:not-allowed;box-shadow:none}
+.go .big{font-size:14.5px;letter-spacing:.18em;display:block}
+.go .en{font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;opacity:.6;margin-top:3px;display:block}
+
+.foot{margin-top:6px;display:flex;flex-direction:column;gap:0;align-items:center}
+.foot button{
+  background:transparent;border:0;color:var(--txt-faint);font-family:var(--mono);
+  font-size:10px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:2px;
+}
+.foot button:hover{color:var(--txt-dim)}
+
+/* ───────── 扫描栏 ───────── */
+.scan-head{
+  display:flex;align-items:center;gap:8px;font-family:var(--mono);
+  font-size:11.5px;letter-spacing:.18em;color:var(--gold);margin-bottom:9px;
+}
+.pulse{
+  width:8px;height:8px;background:var(--redstone);border-radius:50%;flex:none;
+  box-shadow:0 0 10px var(--redstone);animation:pls .9s ease-in-out infinite;
+}
+@keyframes pls{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+
+.bar{height:6px;background:var(--bg);border:1px solid var(--line);border-radius:1px;overflow:hidden;position:relative}
+.bar i{
+  display:block;height:100%;width:0;
+  background:linear-gradient(90deg,var(--gold-dim),var(--gold-lt));
+  transition:width .28s linear;box-shadow:0 0 12px rgba(240,193,75,.45);
+}
+.pct{font-family:var(--mono);font-size:10.5px;color:var(--txt-dim);text-align:right;margin-top:5px}
+
+/* 方块扫描网格 */
+.grid{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin:12px 0 3px}
+.grid i{
+  aspect-ratio:1;background:var(--panel2);border:1px solid rgba(42,48,56,.7);border-radius:1px;
+  transition:background .18s,box-shadow .18s;
+}
+.grid i.on{background:var(--gold-dim);border-color:var(--gold-dim)}
+.grid i.hot{background:var(--redstone);border-color:var(--redstone);box-shadow:0 0 7px rgba(255,77,58,.6)}
+
+/* 阶段 */
+.stages{list-style:none;margin:14px 0 0;counter-reset:s}
+.stages li{
+  display:flex;align-items:flex-start;gap:9px;padding:8px 0;
+  border-bottom:1px solid rgba(42,48,56,.5);
+}
+.stages li:last-child{border-bottom:0}
+.stages .n{
+  font-family:var(--mono);font-size:10.5px;color:var(--txt-faint);flex:none;width:19px;
+  height:19px;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--line);border-radius:2px;margin-top:1px;
+}
+.stages .tx{flex:1;min-width:0}
+.stages .tx b{display:block;font-size:12.5px;font-weight:400;color:var(--txt-dim)}
+.stages .tx i{font-family:var(--mono);font-size:9px;font-style:normal;color:var(--txt-faint);letter-spacing:.12em}
+.stages .st{font-family:var(--mono);font-size:11px;flex:none;margin-top:2px}
+.stages li.doing .n{border-color:var(--gold);color:var(--gold);
+  animation:pls 1s ease-in-out infinite}
+.stages li.doing .tx b{color:var(--gold-lt)}
+.stages li.done .n{border-color:rgba(90,208,122,.4);color:#5ad07a}
+.stages li.done .tx b{color:var(--txt)}
+.stages li.done .st{color:#5ad07a}
+.stages li.warn .st{color:var(--warning)}
+
+/* 诊断记录 */
+.logbox{margin-top:14px;border-top:1px solid var(--line);padding-top:11px}
+.logbox ul{list-style:none;font-family:var(--mono);font-size:11px;line-height:1.85}
+.logbox li{color:var(--txt-dim);display:flex;gap:8px;animation:fade .3s ease}
+@keyframes fade{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+.logbox li b{flex:none;width:13px;font-weight:400}
+.logbox li.ok b{color:#5ad07a}
+.logbox li.ok{color:var(--txt-dim)}
+.logbox li.warn b{color:var(--warning)}
+.logbox li.warn{color:var(--warning)}
+.logbox li.doing b{color:var(--gold)}
+.logbox li.doing{color:var(--gold-lt)}
+
+/* ───────── 结果栏 ───────── */
+/* 等级徽章：MC 稀有度阶梯（刻意无紫）*/
+.badge{
+  display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border-radius:2px;
+  font-family:var(--mono);font-size:10px;letter-spacing:.13em;
+}
+.badge b{font-family:var(--sans);font-size:12px;letter-spacing:.09em;font-weight:400}
+.badge i{font-style:normal;opacity:.75}
+.t-common  {color:#d8dde3;border:1px solid rgba(216,221,227,.4); background:rgba(216,221,227,.07)}
+.t-uncommon{color:#8fa3b8;border:1px solid rgba(143,163,184,.42);background:rgba(143,163,184,.08)}
+.t-rare    {color:#5ad07a;border:1px solid rgba(90,208,122,.45); background:rgba(90,208,122,.09)}
+.t-severe  {color:#ff9e3d;border:1px solid rgba(255,158,61,.5);  background:rgba(255,158,61,.1)}
+.t-fatal   {color:#ff4d3a;border:1px solid rgba(255,77,58,.55);  background:rgba(255,77,58,.12);
+            box-shadow:0 0 18px rgba(255,77,58,.15)}
+.res-head{padding:0 0 12px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.res-head .bad{font-family:var(--mono);font-size:9.5px;color:var(--txt-faint);letter-spacing:.2em;margin-bottom:9px}
+.res-head h2{font-size:16px;font-weight:400;line-height:1.6;letter-spacing:.01em;margin-top:10px}
+
+.sec{margin-bottom:18px}
+.sec h3{
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.22em;color:var(--gold-dim);
+  margin-bottom:9px;display:flex;align-items:center;gap:8px;
+}
+.sec h3::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+.sec p{font-size:12.5px;line-height:1.9;color:var(--txt)}
+
+/* 污染源卡片 */
+.src-card{
+  background:var(--panel2);border:1px solid var(--line);border-left:2px solid var(--conflict);
+  border-radius:2px;padding:12px;
+}
+.src-card .mod{
+  font-family:var(--mono);font-size:13.5px;color:var(--gold-lt);word-break:break-all;line-height:1.5;
+}
+.src-card .mod small{display:block;font-family:var(--sans);font-size:11px;color:var(--txt-dim);margin-top:4px}
+.src-card .fp{
+  font-family:var(--mono);font-size:10px;color:var(--txt-faint);margin-top:8px;
+  word-break:break-all;line-height:1.7;
+}
+.src-card .ver-miss{
+  margin-top:8px;padding:8px 10px;background:rgba(255,77,58,.09);border-radius:2px;
+  font-size:11.5px;line-height:1.7;color:#ff8a7a;
+}
+.btnrow{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}
+.mini{
+  font-family:var(--mono);font-size:10px;letter-spacing:.09em;padding:7px 11px;cursor:pointer;
+  background:transparent;border:1px solid var(--line2);border-radius:2px;color:var(--txt-dim);
+  transition:.2s;
+}
+.mini:hover{border-color:var(--gold-dim);color:var(--gold)}
+.mini.pri{background:rgba(201,162,39,.1);border-color:var(--gold-dim);color:var(--gold)}
+
+/* 修复方案 */
+.fix{list-style:none;counter-reset:f}
+.fix li{
+  counter-increment:f;position:relative;padding:9px 0 9px 29px;
+  font-size:12.5px;line-height:1.8;border-bottom:1px solid rgba(42,48,56,.5);
+}
+.fix li:last-child{border-bottom:0}
+.fix li::before{
+  content:counter(f);position:absolute;left:0;top:10px;width:19px;height:19px;
+  font-family:var(--mono);font-size:10px;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--gold-dim);border-radius:2px;color:var(--gold);
+}
+
+/* 证据 */
+.evid{
+  font-family:var(--mono);font-size:10px;line-height:1.8;color:var(--txt-dim);
+  background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:2px;padding:10px;
+  word-break:break-all;white-space:pre-wrap;max-height:150px;overflow:auto;
+}
+
+.again{
+  width:100%;padding:11px;margin-top:18px;cursor:pointer;font-family:var(--sans);
+  background:transparent;border:1px solid var(--line2);border-radius:2px;color:var(--txt-dim);
+  font-size:12.5px;letter-spacing:.14em;transition:.2s;
+}
+.again:hover{border-color:var(--gold-dim);color:var(--gold)}
+
+/* ══ 底部详细日志坞：横跨全宽，不占三栏空间 ══ */
+.dock{
+  flex:none;height:186px;margin-top:11px;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,var(--panel),var(--bg2));
+  border:1px solid var(--line);border-radius:2px;overflow:hidden;position:relative;
+}
+.dock::before,.dock::after{
+  content:"";position:absolute;width:9px;height:9px;border:1px solid var(--gold-dim);opacity:.65;z-index:3;
+}
+.dock::before{top:-1px;left:-1px;border-right:0;border-bottom:0}
+.dock::after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+.dockhd{
+  flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px;
+  border-bottom:1px solid var(--line);background:rgba(0,0,0,.25);
+  font-family:var(--mono);font-size:10px;letter-spacing:.2em;color:var(--gold-dim);
+}
+.dockhd .ix{
+  width:16px;height:16px;flex:none;display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--gold-dim);color:var(--gold);font-size:9.5px;border-radius:2px;
+}
+.dockhd .tag{
+  margin-left:auto;font-size:9px;letter-spacing:.12em;color:var(--txt-faint);
+  border:1px solid var(--line);padding:2px 6px;border-radius:2px;
+}
+.dockbody{flex:1;min-height:0;overflow:auto;padding:4px 0}
+.dockbody::-webkit-scrollbar{width:8px;height:8px}
+.dockbody::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+.dockbody::-webkit-scrollbar-track{background:transparent}
+
+/* 代码视图（打开错误位置） */
+.code{font-family:var(--mono);font-size:10.5px;line-height:1.75}
+.code .ln{display:flex;padding:0 10px;white-space:pre}
+.code .ln .no{color:#3d444d;width:46px;flex:none;text-align:right;padding-right:12px;user-select:none}
+.code .ln .tx{flex:1;color:var(--txt-dim);overflow:hidden;text-overflow:ellipsis}
+.code .ln.hit{background:rgba(255,77,58,.16);border-left:2px solid var(--redstone)}
+.code .ln.hit .no{color:var(--critical)}
+.code .ln.hit .tx{color:#ffb0a5}
+
+/* ══════════ 推演浮层：全屏覆盖三栏，纯前端演出 ══════════
+   卦象数字是随机的，但对话框里的每一句话都由真实诊断结果生成，
+   所以界面永远不会说出和结论矛盾的话。 */
+#divine{
+  position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;
+  background:radial-gradient(ellipse at 50% 42%,rgba(24,20,12,.965),rgba(4,5,6,.985) 68%);
+  opacity:0;pointer-events:none;transition:opacity .42s ease;
+}
+#divine.on{opacity:1;pointer-events:auto}
+/* 红石扫描：上下两道能量横线 */
+#divine::before,#divine::after{
+  content:"";position:absolute;left:0;right:0;height:2px;z-index:2;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--redstone) 38%,#ff9b8c 50%,var(--redstone) 62%,transparent);
+  background-size:200% 100%;animation:dvscan 2.6s linear infinite;
+}
+#divine::before{top:0}
+#divine::after{bottom:0}
+@keyframes dvscan{
+  0%{background-position:200% 0;opacity:.15}
+  50%{opacity:.85}
+  100%{background-position:-200% 0;opacity:.15}
+}
+.dv-top{
+  flex:none;display:flex;align-items:center;gap:10px;padding:11px 20px;
+  border-bottom:1px solid var(--line);background:rgba(0,0,0,.4);
+  font-family:var(--mono);font-size:10px;letter-spacing:.22em;color:var(--gold-dim);
+}
+.dv-top .sk{margin-left:auto;cursor:pointer;background:transparent;border:1px solid var(--line);
+  color:var(--txt-faint);font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;
+  padding:4px 10px;border-radius:2px;transition:.2s}
+.dv-top .sk:hover{color:var(--gold);border-color:var(--gold-dim)}
+.dv-body{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:52px;padding:16px 46px}
+
+/* 角色 */
+.dv-char{flex:none;position:relative;width:210px;display:flex;flex-direction:column;align-items:center}
+.dv-char img{
+  width:150px;image-rendering:pixelated;filter:drop-shadow(0 8px 22px rgba(0,0,0,.75));
+  animation:idle 2.6s ease-in-out infinite;
+}
+@keyframes idle{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+/* 低头观察：上半身前倾 */
+.dv-char.think img{animation:think 1.7s ease-in-out infinite}
+@keyframes think{
+  0%,100%{transform:translateY(0) rotate(0deg)}
+  50%{transform:translateY(3px) rotate(-2.2deg)}
+}
+/* 粒子：红石火星 */
+.dv-mote{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.dv-mote i{
+  position:absolute;bottom:34px;width:3px;height:3px;border-radius:50%;
+  background:var(--gold-lt);box-shadow:0 0 7px rgba(240,193,75,.85);
+  animation:mote 2.5s ease-out infinite;
+}
+.dv-mote i.hot{background:var(--redstone);box-shadow:0 0 7px rgba(255,77,58,.9)}
+@keyframes mote{
+  0%{transform:translateY(0) scale(.6);opacity:0}
+  18%{opacity:.95}
+  100%{transform:translateY(-118px) scale(1.1);opacity:0}
+}
+.dv-char .cap{
+  margin-top:12px;font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;
+  color:var(--txt-faint);border:1px solid var(--line);padding:3px 9px;border-radius:2px;
+}
+
+/* 对话框 */
+.dv-talk{flex:1;min-width:0;max-width:640px;position:relative}
+.dv-talk::before{
+  content:"";position:absolute;left:-13px;top:26px;width:0;height:0;
+  border:8px solid transparent;border-right-color:var(--line2);
+}
+/* 石砖边框 + 黑色半透明底 + 金字 */
+.dv-bubble{
+  position:relative;border:1px solid var(--line2);border-radius:2px;
+  background:rgba(8,9,11,.93);padding:18px 20px;min-height:118px;
+  box-shadow:0 0 26px rgba(0,0,0,.6), inset 0 0 0 1px rgba(201,162,39,.1);
+}
+.dv-bubble::before{
+  content:"";position:absolute;inset:3px;border:1px solid rgba(201,162,39,.18);
+  border-radius:1px;pointer-events:none;
+}
+.dv-line{
+  font-size:14px;line-height:2;color:var(--gold-lt);min-height:28px;
+  display:flex;gap:9px;align-items:baseline;
+}
+.dv-line .cu{color:var(--gold-dim);font-family:var(--mono);font-size:11px;flex:none}
+/* 打字光标 */
+.dv-line .cur{display:inline-block;width:7px;height:15px;background:var(--gold-lt);
+  vertical-align:-2px;animation:blink .7s steps(1) infinite}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+
+/* 推演算式 */
+.dv-math{margin-top:15px;padding-top:14px;border-top:1px solid var(--line)}
+.dv-step{
+  display:flex;align-items:baseline;gap:10px;padding:5px 0;
+  font-family:var(--mono);font-size:11.5px;color:var(--txt-dim);
+  opacity:0;transform:translateX(-8px);transition:.34s ease;
+}
+.dv-step.show{opacity:1;transform:none}
+.dv-step .lbl{color:var(--gold-dim);flex:none;width:52px;letter-spacing:.1em}
+.dv-step .calc{color:var(--txt);flex:none}
+.dv-step .arrow{color:var(--gold-dim);flex:none}
+.dv-step .gua{color:var(--gold-lt)}
+.dv-step .sym{color:var(--gold);font-size:14px}
+.dv-step .nm{color:var(--txt-dim)}
+.dv-step .ord{color:var(--txt-faint)}
+/* 六爻图：单独占一行，别挤在算式右边 */
+.dv-sub{margin:1px 0 4px 62px;opacity:0;transform:translateX(-8px);transition:.34s ease}
+.dv-sub.show{opacity:1;transform:none}
+
+/* 六爻图 */
+.dv-lines{display:flex;flex-direction:column-reverse;gap:5px}
+.dv-lines .yao{display:flex;align-items:center;gap:9px}
+.dv-lines .yl{font-family:var(--mono);font-size:9.5px;color:var(--txt-faint);width:14px;flex:none}
+.dv-lines .bar{display:flex;gap:5px;height:7px;width:104px;flex:none}
+.dv-lines .bar span{background:var(--gold-dim);flex:1;border-radius:1px}
+.dv-lines .bar span.half{background:none;border:1px solid var(--gold-dim)}
+.dv-lines .yao.move .yl{color:var(--redstone)}
+.dv-lines .yao.move .bar span{background:var(--redstone);box-shadow:0 0 6px rgba(255,77,58,.6)}
+.dv-lines .yao.move .bar span.half{background:none;border-color:var(--redstone)}
+
+/* 红石灯：起卦时逐个亮起 */
+.dv-lamps{
+  display:flex;gap:5px;justify-content:center;margin:0 0 14px;
+}
+.dv-lamps i{
+  width:11px;height:11px;flex:none;border-radius:2px;
+  background:#16181c;border:1px solid var(--line2);
+  transition:background .16s, box-shadow .16s, border-color .16s;
+}
+.dv-lamps i.on{
+  background:var(--redstone);border-color:var(--redstone);
+  box-shadow:0 0 9px rgba(255,77,58,.85);
+}
+
+/* 数字滚动：未亮的部分先隐身 */
+.dv-step .dv-hid{opacity:0;transform:translateY(3px);transition:opacity .26s,transform .26s}
+.dv-step .rv{color:var(--gold-lt)}
+.dv-step .rr{color:var(--gold-lt);font-weight:bold}
+
+/* 六爻逐条画出 */
+.dv-lines .yao{opacity:0;transform:scaleX(.35);transform-origin:left center;
+  transition:opacity .2s, transform .2s}
+.dv-lines .yao.drawn{opacity:1;transform:none}
+
+/* 摇签动作：起卦那一瞬间 */
+.dv-char.shake img{animation:shake .34s cubic-bezier(.36,.07,.19,.97)}
+@keyframes shake{
+  10%,90%{transform:translateX(-3px) rotate(-1.5deg)}
+  30%,70%{transform:translateX(5px) rotate(1.8deg)}
+  50%{transform:translateX(-5px) rotate(-2deg)}
+}
+.dv-char.focus img{animation:focus 1.1s ease-in-out infinite}
+@keyframes focus{
+  0%,100%{transform:translateY(0) scale(1)}
+  50%{transform:translateY(-4px) scale(1.04)}
+}
+
+/* ══ 结果页：推演结果区（次要、明确标注是包装） ══ */
+.divine-box{
+  margin-bottom:16px;padding:14px 15px;border:1px dashed var(--line2);border-radius:2px;
+  background:repeating-linear-gradient(135deg,rgba(201,162,39,.03) 0 8px,transparent 8px 16px);
+  position:relative;
+}
+.db-h{display:flex;align-items:baseline;gap:9px;margin-bottom:9px}
+.db-t{font-family:var(--mono);font-size:10px;letter-spacing:.24em;color:var(--gold-dim)}
+.db-en{font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--txt-faint)}
+.db-gua{display:flex;align-items:baseline;gap:9px}
+.db-name{font-family:var(--mono);font-size:17px;color:var(--gold);letter-spacing:.06em}
+.db-ord{font-family:var(--mono);font-size:10px;color:var(--txt-faint)}
+.db-sub{font-family:var(--mono);font-size:10.5px;color:var(--txt-dim);margin-top:7px;line-height:1.85}
+.db-slogan{font-size:12px;color:var(--txt-dim);margin-top:8px;line-height:1.85;
+  padding-left:9px;border-left:2px solid var(--line2)}
+.db-warn{
+  margin-top:11px;padding:9px 11px;border-radius:2px;
+  background:rgba(255,158,61,.08);border-left:2px solid var(--conflict);
+  font-size:11px;line-height:1.8;color:#ffc890;
+}
+.db-warn b{color:var(--conflict);font-weight:400}
+
+.toast{
+  background:var(--panel2);border:1px solid var(--gold-dim);color:var(--gold);
+  padding:10px 16px;border-radius:2px;font-family:var(--mono);font-size:11.5px;
+  z-index:99;transition:.3s;max-width:70vw;text-align:center;
+}
+.toast.on{transform:translateX(-50%) translateY(0)}
+.empty{
+  text-align:center;padding:30px 10px;color:var(--txt-faint);
+  font-family:var(--mono);font-size:11px;letter-spacing:.14em;line-height:2.2;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   0.9.3 皮肤：黑金诊断工具 + 算卦先生窗口
+   ---------------------------------------------------------------
+   两个视觉世界**分区隔离**，互不打架：
+     左边 = 黑金高级工业（专业工具感，MC 方块材质点缀）
+     右边 = MC 算卦角落（木板 + 桌面 + 书 + 火把暖光）
+   明确删除：红石线路 / 红石灯 / 红石能量 / 诊断核心 / 机械方框 / 工业扫描
+   配色纪律：不出现红石红以外的科技色，不出现紫蓝赛博；强调色只有鎏金 + 火把暖橙
+   ═══════════════════════════════════════════════════════════════ */
+
+:root{
+  /* MC 木质材质 */
+  --wood:#6b4f2e;        /* 深色木板 */
+  --wood-d:#4a3520;
+  --wood-dd:#33251646;
+  --wood-l:#8a6a41;
+  --plank:#5a442a;       /* 桌面 */
+  --book:#8a5a2b;        /* 书封 */
+  --torch:#ffb347;       /* 火把暖光 */
+  --torch-d:#c9702a;
+  --cloth:#7a5b3a;       /* 桌面布料 */
+}
+
+/* ══════════ 两栏骨架 ══════════ */
+.work{
+  grid-template-columns: minmax(0,1fr) 392px;
+  gap:12px;
+}
+.col-tech{ }
+/* 先生窗口：比工具栏更"暖"，用木色描边区分两个世界 */
+.col-dv{
+  background:#2a1f14;
+  border-color:var(--wood-d);
+  border-top-color:var(--wood-l);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.6), inset 0 2px 0 rgba(255,220,160,.07),
+             0 0 0 2px #0a0a0c, 0 6px 0 #08080a, 0 12px 22px rgba(0,0,0,.6);
+}
+.col-dv .colhd{
+  background:linear-gradient(180deg,#4a3520,#2a1f14);
+  border-bottom:2px solid #241a0f;
+  color:var(--gold-lt);
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.14), 0 2px 0 rgba(0,0,0,.6);
+}
+.col-dv .colhd .ix{ border-color:var(--wood-d); border-top-color:var(--wood-l); }
+
+/* ══════════ 左栏：黑金工具 ══════════ */
+.col-tech .colbody{ padding:12px 14px 16px; }
+.col-tech .blk{ margin-bottom:16px; }
+.col-tech .blk:last-child{ margin-bottom:4px; }
+
+/* ══════════ 右栏：算卦角落场景 ══════════ */
+.dv-scene{
+  flex:none;height:238px;position:relative;overflow:hidden;
+  /* 深色木板墙：横向板条 + 木纹噪点 */
+  background:
+    repeating-linear-gradient(180deg,
+      rgba(0,0,0,.26) 0 1px, transparent 1px 27px),
+    repeating-linear-gradient(90deg,
+      rgba(0,0,0,.16) 0 1px, transparent 1px 96px),
+    radial-gradient(circle at 26% 32%, rgba(255,200,130,.06) 0 1px, transparent 1px),
+    radial-gradient(circle at 68% 60%, rgba(0,0,0,.30) 0 2px, transparent 2px),
+    linear-gradient(180deg, var(--wood) 0%, var(--wood-d) 72%, #2e2114 100%);
+  background-size:100% 27px, 96px 100%, 7px 7px, 11px 11px, 100% 100%;
+  border-bottom:3px solid #1d150c;
+  box-shadow:inset 0 -22px 34px rgba(0,0,0,.55);
+}
+/* 火把暖光：纯 CSS 画的光晕，不刺眼 */
+.torch{
+  position:absolute;width:120px;height:150px;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 26%,
+    rgba(255,190,110,.42) 0%, rgba(255,150,60,.20) 34%,
+    rgba(180,90,30,.09) 58%, transparent 72%);
+  animation:flick 2.6s ease-in-out infinite;
+}
+.torch.t1{ top:-26px; left:-30px; }
+.torch.t2{ top:-34px; right:-34px; animation-delay:-1.1s; opacity:.72; }
+@keyframes flick{
+  0%,100%{transform:scale(1) translateY(0);opacity:.92}
+  38%{transform:scale(1.05) translateY(-2px);opacity:1}
+  64%{transform:scale(.97) translateY(1px);opacity:.86}
+}
+/* 地面暗角 */
+.dv-floor{
+  position:absolute;left:0;right:0;bottom:0;height:70px;pointer-events:none;
+  background:linear-gradient(180deg, transparent, rgba(0,0,0,.55));
+}
+/* 桌面：横跨底部的一块木板 + 前沿厚度 */
+.desk{
+  position:absolute;left:0;right:0;bottom:0;height:62px;
+  background:
+    repeating-linear-gradient(90deg, rgba(0,0,0,.20) 0 2px, transparent 2px 74px),
+    radial-gradient(circle at 34% 40%, rgba(255,210,150,.05) 0 1px, transparent 1px),
+    linear-gradient(180deg, #7a5a36 0%, var(--plank) 26%, #40301d 100%);
+  background-size:auto, 8px 8px, 100% 100%;
+  border-top:3px solid var(--wood-l);
+  box-shadow:0 -3px 0 rgba(0,0,0,.42), inset 0 2px 0 rgba(255,225,180,.12);
+}
+/* 桌上那本书：封面 + 书脊 + 一条烫金 */
+.book{
+  position:absolute;right:26px;bottom:44px;width:74px;height:26px;
+  background:linear-gradient(180deg, #a4703a 0%, var(--book) 40%, #5c3a1c 100%);
+  border:2px solid #3a2411;
+  border-top-color:#c08a4a;
+  box-shadow:0 3px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,225,180,.3);
+}
+.book::after{       /* 翻开的书页 */
+  content:"";position:absolute;left:6px;right:6px;top:5px;height:9px;
+  background:linear-gradient(180deg,#e8dcc0,#c9b894);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5);
+}
+.book .bmark{       /* 书上的金色标记 */
+  position:absolute;left:50%;top:14px;width:20px;height:2px;margin-left:-10px;
+  background:var(--gold);box-shadow:0 0 5px rgba(201,162,39,.7);
+}
+/* 算卦先生：站在桌后，只有呼吸和极轻微的观察动作 */
+.dv-figure{
+  position:absolute;left:50%;bottom:44px;margin-left:-72px;width:144px;
+}
+.dv-figure img{
+  width:144px;display:block;image-rendering:pixelated;
+  filter:drop-shadow(0 8px 16px rgba(0,0,0,.8));
+  animation:breathe 3.4s ease-in-out infinite;
+}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+/* 观察截图：轻微前倾 + 停顿。只做这一个动作 */
+.dv-figure.watch img{ animation:watch 2.2s ease-in-out infinite; }
+@keyframes watch{
+  0%,100%{transform:translateY(0) rotate(0deg)}
+  45%,60%{transform:translateY(2px) rotate(-1.6deg)}
+}
+/* 完成时略微抬头 */
+.dv-figure.done img{ animation:nod 1.4s ease-in-out infinite; }
+@keyframes nod{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+
+/* ══════════ 对话框：黑底金字，MC GUI 感 ══════════ */
+.dv-panel{
+  flex:1;min-height:0;overflow-y:auto;padding:11px 12px;
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255,225,180,.028) 0 1px, transparent 1px),
+    rgba(10,8,6,.94);
+  background-size:8px 8px, 100% 100%;
+  border-bottom:2px solid #1d150c;
+}
+.dv-panel::-webkit-scrollbar{width:7px}
+.dv-panel::-webkit-scrollbar-thumb{background:var(--wood-d);border-radius:3px}
+
+.dv-line{
+  font-size:13.5px;line-height:1.95;color:var(--gold-lt);
+  display:flex;gap:8px;align-items:baseline;margin-bottom:2px;
+}
+.dv-line .cu{color:var(--torch-d);font-family:var(--mono);font-size:11px;flex:none}
+.dv-line .tx{min-width:0;overflow-wrap:anywhere}
+.dv-line .cur{
+  display:inline-block;width:7px;height:14px;background:var(--gold-lt);
+  vertical-align:-2px;animation:blink .7s steps(1) infinite;
+}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.dv-line.idle{color:#8b7a5e;font-style:italic}
+
+/* 推演算式 */
+.dv-math{margin-top:10px;padding-top:9px;border-top:1px solid #2a1f14}
+.dv-step{
+  display:flex;align-items:baseline;gap:9px;padding:4px 0;
+  font-family:var(--mono);font-size:11px;color:#a89madd;
+  color:#a8967a;
+  opacity:0;transform:translateY(4px);transition:.3s ease;
+}
+.dv-step.show{opacity:1;transform:none}
+.dv-step .lbl{color:var(--torch-d);flex:none;width:44px;letter-spacing:.08em}
+.dv-step .calc{color:#d8c9a8;flex:none}
+.dv-step .arrow{color:var(--torch-d);flex:none}
+.dv-step .gua{color:var(--gold-lt)}
+.dv-step .sym{color:var(--torch);font-size:14px}
+.dv-step .nm{color:#8b7a5e}
+.dv-step .ord{color:#6f6250}
+.dv-step .rv{color:var(--gold-lt)}
+.dv-step .rr{color:var(--gold-lt);font-weight:bold}
+.dv-step .dv-hid{opacity:0;transform:translateY(3px);transition:opacity .26s,transform .26s}
+.dv-sub{margin:1px 0 4px 53px;opacity:0;transform:translateY(4px);transition:.3s ease}
+.dv-sub.show{opacity:1;transform:none}
+
+/* 六爻 */
+.dv-lines{display:flex;flex-direction:column-reverse;gap:4px}
+.dv-lines .yao{display:flex;align-items:center;gap:8px}
+.dv-lines .yl{font-family:var(--mono);font-size:9px;color:#7a6b55;width:13px;flex:none}
+.dv-lines .bar{display:flex;gap:4px;height:6px;width:88px;flex:none}
+.dv-lines .bar span{background:var(--gold-dim);flex:1}
+.dv-lines .bar span.half{background:none;border:1px solid var(--gold-dim)}
+.dv-lines .yao.move .yl{color:var(--torch)}
+.dv-lines .yao.move .bar span{background:var(--torch-d)}
+.dv-lines .yao.move .bar span.half{background:none;border-color:var(--torch-d)}
+
+/* 底部操作条 */
+.dv-actions{
+  flex:none;display:flex;align-items:center;gap:9px;padding:8px 11px;
+  background:linear-gradient(180deg,#241a0f,#1a1209);
+  border-top:1px solid #2a1f14;
+}
+.dv-actions .mini{
+  border:2px solid var(--wood-d);border-top-color:var(--wood-l);border-radius:0;
+  background:linear-gradient(180deg,#4a3520,#33251509);
+  background:linear-gradient(180deg,#4a3520,#332515);
+  box-shadow:0 3px 0 #140d06, inset 0 1px 0 rgba(255,220,160,.14);
+  color:var(--gold-lt);font-size:10px;padding:6px 10px;flex:none;
+}
+.dv-actions .mini:active{ transform:translateY(2px); box-shadow:0 1px 0 #140d06; }
+.dv-note{font-size:9.5px;color:#7a6b55;line-height:1.5;flex:1;min-width:0}
+
+/* ══════════ 卦辞卡：推演结束后定格 ══════════ */
+.dv-gua{
+  margin-top:10px;padding:13px 14px;border:1px solid var(--wood-d);
+  background:linear-gradient(180deg, rgba(74,53,32,.55), rgba(26,18,9,.7));
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.10);
+  display:none;
+}
+.dv-gua.show{display:block}
+.dv-gua .g-top{display:flex;align-items:baseline;gap:9px;margin-bottom:6px}
+.dv-gua .g-name{font-family:var(--mono);font-size:20px;color:var(--gold);letter-spacing:.06em;
+  text-shadow:2px 2px 0 rgba(0,0,0,.75)}
+.dv-gua .g-ord{font-family:var(--mono);font-size:10px;color:#7a6b55}
+.dv-gua .g-sub{font-family:var(--mono);font-size:10.5px;color:#a8967a;line-height:1.85}
+.dv-gua .g-slogan{font-size:12px;color:#c9b490;line-height:1.85;margin-top:8px;
+  padding-left:9px;border-left:2px solid var(--wood-l)}
+.dv-gua .g-warn{margin-top:9px;font-size:10px;color:#9a8560;line-height:1.7}
+
+/* ══════════ 删掉红石：把工具栏拉回黑金 ══════════ */
+/* 顶栏能量线：换成低调的鎏金流光，不再是红石 */
+.power{ border-bottom:2px solid #241a0f; box-shadow:inset 0 1px 0 rgba(255,220,160,.05); }
+.power i{
+  background:linear-gradient(90deg,transparent,var(--gold-dim) 32%,var(--gold-lt) 50%,var(--gold-dim) 68%,transparent);
+  filter:none; animation:goldflow 3.4s linear infinite;
+}
+@keyframes goldflow{from{background-position:200% 0}to{background-position:-200% 0}}
+.power.live i{ animation-duration:1.1s; filter:drop-shadow(0 0 5px rgba(201,162,39,.55)); }
+.power::before,.power::after{ display:none; }   /* 红石端子，去掉 */
+
+/* 扫描网格：回到石砖方块，不用红石发光 */
+.grid i{ border:1px solid #0e0e11; background:linear-gradient(180deg,#2b2b31,#1c1c20); }
+.grid i.on{ background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:#6b5416; }
+.grid i.hot{ background:linear-gradient(180deg,#8a6f1c,#5c4a14); border-color:var(--gold-dim); }
+
+/* 进度条：鎏金，不用红石 */
+.bar{ background:#141417; border:2px solid #241a0f; box-shadow:inset 0 2px 4px rgba(0,0,0,.7); }
+.bar i{
+  background:linear-gradient(180deg,var(--gold-lt) 0 42%,var(--gold-dim) 42% 72%,#6b5416 72% 100%);
+  box-shadow:0 0 8px rgba(201,162,39,.4), inset 0 1px 0 rgba(255,240,200,.25);
+}
+
+/* 阶段序号：不再是红石绿，回到石砖/金 */
+.stages .n{ background:linear-gradient(180deg,#26262b,#191a1d); border-color:#3a3a41; }
+.stages li.doing .n{
+  background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:var(--gold);
+  color:var(--gold-lt); box-shadow:0 0 8px rgba(201,162,39,.4);
+  animation:breathe 1.4s ease-in-out infinite;
+}
+.stages li.done .n{
+  background:linear-gradient(180deg,#3d3a24,#26230f); border-color:#6b5416; color:var(--gold);
+}
+.stages li.done .st{ color:var(--gold) }
+
+/* 左栏日志坞与卡片：保持黑金，去掉红石左条 */
+.src-card{ border-left:2px solid var(--gold-dim); }
+.db-warn{ background:rgba(201,162,39,.08); border-left:2px solid var(--gold-dim); color:#d8c08a; }
+.db-warn b{ color:var(--gold-lt); }
+.divine-box{
+  background:repeating-linear-gradient(135deg, rgba(201,162,39,.028) 0 7px, transparent 7px 14px), #141417;
+  border:2px dashed var(--line2);
+}
+.code .ln.hit{ background:rgba(201,162,39,.13); box-shadow:inset 3px 0 0 var(--gold-dim); }
+.code .ln.hit .no{ color:var(--gold-lt); }
+.code .ln.hit .tx{ color:#f0dca8; }
+.t-fatal{ box-shadow:0 0 14px rgba(255,77,58,.30), inset 0 0 0 1px rgba(255,77,58,.32); }
+.t-severe{ box-shadow:0 0 12px rgba(255,158,61,.26), inset 0 0 0 1px rgba(255,158,61,.30); }
+
+/* 状态小方块：去掉红石绿，回到金/灰 */
+.mk.ok{ background:#2a2410; color:#e0c470; border-color:#5c4a14; box-shadow:inset 0 0 6px rgba(201,162,39,.22); }
+.mk.no{ background:#1a1a1d; color:#6f7580; border-color:#2f2f36; }
+.mk.wait{ background:#241d0e; color:#c9a86a; border-color:#4a3c18; }
+.logbox li.ok b{ color:var(--gold); }
+.logbox li.warn{ color:var(--warning); }
+
+/* 诊断核心相关：整体移除 */
+.core-wrap,.core3d,.core-ring,.core-block,.core-term,.core-ench,.core-info{ display:none !important; }
+
+/* 扫描标题的小圆点改成金色 */
+.scan-head .dot{
+  width:7px;height:7px;background:var(--gold-dim);flex:none;
+  animation:breathe 1.6s ease-in-out infinite;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   0.9.3 皮肤：黑金诊断工具 + 算卦先生窗口
+   ---------------------------------------------------------------
+   两个视觉世界**分区隔离**，互不打架：
+     左边 = 黑金高级工业（专业工具感，MC 方块材质点缀）
+     右边 = MC 算卦角落（木板 + 桌面 + 书 + 火把暖光）
+   明确删除：红石线路 / 红石灯 / 红石能量 / 诊断核心 / 机械方框 / 工业扫描
+   配色纪律：不出现红石红以外的科技色，不出现紫蓝赛博；强调色只有鎏金 + 火把暖橙
+   ═══════════════════════════════════════════════════════════════ */
+
+:root{
+  /* MC 木质材质 */
+  --wood:#6b4f2e;        /* 深色木板 */
+  --wood-d:#4a3520;
+  --wood-dd:#33251646;
+  --wood-l:#8a6a41;
+  --plank:#5a442a;       /* 桌面 */
+  --book:#8a5a2b;        /* 书封 */
+  --torch:#ffb347;       /* 火把暖光 */
+  --torch-d:#c9702a;
+  --cloth:#7a5b3a;       /* 桌面布料 */
+}
+
+/* ══════════ 两栏骨架 ══════════ */
+.work{
+  grid-template-columns: minmax(0,1fr) 392px;
+  gap:12px;
+}
+.col-tech{ }
+/* 先生窗口：比工具栏更"暖"，用木色描边区分两个世界 */
+.col-dv{
+  background:#2a1f14;
+  border-color:var(--wood-d);
+  border-top-color:var(--wood-l);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.6), inset 0 2px 0 rgba(255,220,160,.07),
+             0 0 0 2px #0a0a0c, 0 6px 0 #08080a, 0 12px 22px rgba(0,0,0,.6);
+}
+.col-dv .colhd{
+  background:linear-gradient(180deg,#4a3520,#2a1f14);
+  border-bottom:2px solid #241a0f;
+  color:var(--gold-lt);
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.14), 0 2px 0 rgba(0,0,0,.6);
+}
+.col-dv .colhd .ix{ border-color:var(--wood-d); border-top-color:var(--wood-l); }
+
+/* ══════════ 左栏：黑金工具 ══════════ */
+.col-tech .colbody{ padding:12px 14px 16px; }
+.col-tech .blk{ margin-bottom:16px; }
+.col-tech .blk:last-child{ margin-bottom:4px; }
+
+/* ══════════ 右栏：算卦角落场景 ══════════ */
+.dv-scene{
+  flex:none;height:262px;position:relative;overflow:hidden;
+  /* 深色木板墙：横向板条 + 木纹噪点 */
+  background:
+    repeating-linear-gradient(180deg,
+      rgba(0,0,0,.26) 0 1px, transparent 1px 27px),
+    repeating-linear-gradient(90deg,
+      rgba(0,0,0,.16) 0 1px, transparent 1px 96px),
+    radial-gradient(circle at 26% 32%, rgba(255,200,130,.06) 0 1px, transparent 1px),
+    radial-gradient(circle at 68% 60%, rgba(0,0,0,.30) 0 2px, transparent 2px),
+    linear-gradient(180deg, var(--wood) 0%, var(--wood-d) 72%, #2e2114 100%);
+  background-size:100% 27px, 96px 100%, 7px 7px, 11px 11px, 100% 100%;
+  border-bottom:3px solid #1d150c;
+  box-shadow:inset 0 -22px 34px rgba(0,0,0,.55);
+}
+/* 火把暖光：纯 CSS 画的光晕，不刺眼 */
+.torch{
+  position:absolute;width:190px;height:210px;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 30%,
+    rgba(255,196,120,.58) 0%, rgba(255,152,62,.30) 30%,
+    rgba(190,96,32,.14) 54%, transparent 74%);
+  mix-blend-mode:screen;
+  animation:flick 2.6s ease-in-out infinite;
+}
+.torch.t1{ top:-46px; left:-56px; }
+.torch.t2{ top:-58px; right:-60px; animation-delay:-1.1s; opacity:.62; }
+@keyframes flick{
+  0%,100%{transform:scale(1) translateY(0);opacity:.95}
+  38%{transform:scale(1.05) translateY(-2px);opacity:1}
+  64%{transform:scale(.97) translateY(1px);opacity:.88}
+}
+/* 地面暗角 */
+.dv-floor{
+  position:absolute;left:0;right:0;bottom:0;height:96px;pointer-events:none;
+  background:linear-gradient(180deg, transparent, rgba(0,0,0,.52));
+}
+/* 桌面：横跨底部的一块木板 + 前沿厚度 */
+.desk{
+  position:absolute;left:-2px;right:-2px;bottom:-2px;height:72px;
+  background:
+    repeating-linear-gradient(90deg, rgba(0,0,0,.22) 0 2px, transparent 2px 84px),
+    radial-gradient(circle at 34% 40%, rgba(255,215,160,.07) 0 1px, transparent 1px),
+    linear-gradient(180deg, #8a6739 0%, #6b4f2e 30%, #43301b 100%);
+  background-size:auto, 9px 9px, 100% 100%;
+  border-top:3px solid #a07c48;
+  box-shadow:0 -4px 0 rgba(0,0,0,.45), inset 0 2px 0 rgba(255,228,185,.14);
+}
+/* 桌上那本书：封面 + 翻开的书页 + 一条烫金 */
+.book{
+  position:absolute;right:22px;bottom:66px;width:92px;height:30px;
+  background:linear-gradient(180deg, #b07c40 0%, #8a5a2b 42%, #5c3a1c 100%);
+  border:2px solid #38230f;
+  border-top-color:#cf9a56;
+  box-shadow:0 4px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,228,185,.3);
+}
+.book::after{       /* 翻开的书页 */
+  content:"";position:absolute;left:7px;right:7px;top:5px;height:11px;
+  background:linear-gradient(180deg,#efe4cb,#c9b894);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6);
+}
+.book .bmark{       /* 书上的金色标记 */
+  position:absolute;left:50%;top:19px;width:26px;height:2px;margin-left:-13px;
+  background:var(--gold);box-shadow:0 0 6px rgba(201,162,39,.85);
+}
+/* 算卦先生：站在桌后，只做呼吸 + 观察两个轻微动作 */
+.dv-figure{
+  position:absolute;left:50%;bottom:60px;margin-left:-48px;width:96px;
+}
+.dv-figure img{
+  width:96px;display:block;image-rendering:pixelated;
+  filter:drop-shadow(0 8px 16px rgba(0,0,0,.85));
+  animation:breathe 3.4s ease-in-out infinite;
+}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+/* 观察截图：轻微前倾 + 停顿。只做这一个动作 */
+.dv-figure.watch img{ animation:watch 2.2s ease-in-out infinite; }
+@keyframes watch{
+  0%,100%{transform:translateY(0) rotate(0deg)}
+  45%,60%{transform:translateY(2px) rotate(-1.6deg)}
+}
+/* 完成时略微抬头 */
+.dv-figure.done img{ animation:nod 1.4s ease-in-out infinite; }
+@keyframes nod{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+
+/* ══════════ 对话框：黑底金字，MC GUI 感 ══════════ */
+.dv-panel{
+  flex:1;min-height:0;overflow-y:auto;padding:11px 12px;
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255,225,180,.028) 0 1px, transparent 1px),
+    rgba(10,8,6,.94);
+  background-size:8px 8px, 100% 100%;
+  border-bottom:2px solid #1d150c;
+}
+.dv-panel::-webkit-scrollbar{width:7px}
+.dv-panel::-webkit-scrollbar-thumb{background:var(--wood-d);border-radius:3px}
+
+.dv-line{
+  font-size:13.5px;line-height:1.95;color:var(--gold-lt);
+  display:flex;gap:8px;align-items:baseline;margin-bottom:2px;
+}
+.dv-line .cu{color:var(--torch-d);font-family:var(--mono);font-size:11px;flex:none}
+.dv-line .tx{min-width:0;overflow-wrap:anywhere}
+.dv-line .cur{
+  display:inline-block;width:7px;height:14px;background:var(--gold-lt);
+  vertical-align:-2px;animation:blink .7s steps(1) infinite;
+}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.dv-line.idle{color:#8b7a5e;font-style:italic}
+
+/* 推演算式 */
+.dv-math{margin-top:10px;padding-top:9px;border-top:1px solid #2a1f14}
+.dv-step{
+  display:flex;align-items:baseline;gap:9px;padding:4px 0;
+  font-family:var(--mono);font-size:11px;color:#a89madd;
+  color:#a8967a;
+  opacity:0;transform:translateY(4px);transition:.3s ease;
+}
+.dv-step.show{opacity:1;transform:none}
+.dv-step .lbl{color:var(--torch-d);flex:none;width:44px;letter-spacing:.08em}
+.dv-step .calc{color:#d8c9a8;flex:none}
+.dv-step .arrow{color:var(--torch-d);flex:none}
+.dv-step .gua{color:var(--gold-lt)}
+.dv-step .sym{color:var(--torch);font-size:14px}
+.dv-step .nm{color:#8b7a5e}
+.dv-step .ord{color:#6f6250}
+.dv-step .rv{color:var(--gold-lt)}
+.dv-step .rr{color:var(--gold-lt);font-weight:bold}
+.dv-step .dv-hid{opacity:0;transform:translateY(3px);transition:opacity .26s,transform .26s}
+.dv-sub{margin:1px 0 4px 53px;opacity:0;transform:translateY(4px);transition:.3s ease}
+.dv-sub.show{opacity:1;transform:none}
+
+/* 六爻 */
+.dv-lines{display:flex;flex-direction:column-reverse;gap:4px}
+.dv-lines .yao{display:flex;align-items:center;gap:8px}
+.dv-lines .yl{font-family:var(--mono);font-size:9px;color:#7a6b55;width:13px;flex:none}
+.dv-lines .bar{display:flex;gap:4px;height:6px;width:88px;flex:none}
+.dv-lines .bar span{background:var(--gold-dim);flex:1}
+.dv-lines .bar span.half{background:none;border:1px solid var(--gold-dim)}
+.dv-lines .yao.move .yl{color:var(--torch)}
+.dv-lines .yao.move .bar span{background:var(--torch-d)}
+.dv-lines .yao.move .bar span.half{background:none;border-color:var(--torch-d)}
+
+/* 底部操作条 */
+.dv-actions{
+  flex:none;display:flex;align-items:center;gap:9px;padding:8px 11px;
+  background:linear-gradient(180deg,#241a0f,#1a1209);
+  border-top:1px solid #2a1f14;
+}
+.dv-actions .mini{
+  border:2px solid var(--wood-d);border-top-color:var(--wood-l);border-radius:0;
+  background:linear-gradient(180deg,#4a3520,#33251509);
+  background:linear-gradient(180deg,#4a3520,#332515);
+  box-shadow:0 3px 0 #140d06, inset 0 1px 0 rgba(255,220,160,.14);
+  color:var(--gold-lt);font-size:10px;padding:6px 10px;flex:none;
+}
+.dv-actions .mini:active{ transform:translateY(2px); box-shadow:0 1px 0 #140d06; }
+.dv-note{font-size:9.5px;color:#7a6b55;line-height:1.5;flex:1;min-width:0}
+
+/* ══════════ 卦辞卡：推演结束后定格 ══════════ */
+.dv-gua{
+  margin-top:10px;padding:13px 14px;border:1px solid var(--wood-d);
+  background:linear-gradient(180deg, rgba(74,53,32,.55), rgba(26,18,9,.7));
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.10);
+  display:none;
+}
+.dv-gua.show{display:block}
+.dv-gua .g-top{display:flex;align-items:baseline;gap:9px;margin-bottom:6px}
+.dv-gua .g-name{font-family:var(--mono);font-size:20px;color:var(--gold);letter-spacing:.06em;
+  text-shadow:2px 2px 0 rgba(0,0,0,.75)}
+.dv-gua .g-ord{font-family:var(--mono);font-size:10px;color:#7a6b55}
+.dv-gua .g-sub{font-family:var(--mono);font-size:10.5px;color:#a8967a;line-height:1.85}
+.dv-gua .g-slogan{font-size:12px;color:#c9b490;line-height:1.85;margin-top:8px;
+  padding-left:9px;border-left:2px solid var(--wood-l)}
+.dv-gua .g-warn{margin-top:9px;font-size:10px;color:#9a8560;line-height:1.7}
+
+/* ══════════ 删掉红石：把工具栏拉回黑金 ══════════ */
+/* 顶栏能量线：换成低调的鎏金流光，不再是红石 */
+.power{ border-bottom:2px solid #241a0f; box-shadow:inset 0 1px 0 rgba(255,220,160,.05); }
+.power i{
+  background:linear-gradient(90deg,transparent,var(--gold-dim) 32%,var(--gold-lt) 50%,var(--gold-dim) 68%,transparent);
+  filter:none; animation:goldflow 3.4s linear infinite;
+}
+@keyframes goldflow{from{background-position:200% 0}to{background-position:-200% 0}}
+.power.live i{ animation-duration:1.1s; filter:drop-shadow(0 0 5px rgba(201,162,39,.55)); }
+.power::before,.power::after{ display:none; }   /* 红石端子，去掉 */
+
+/* 扫描网格：回到石砖方块，不用红石发光 */
+.grid i{ border:1px solid #0e0e11; background:linear-gradient(180deg,#2b2b31,#1c1c20); }
+.grid i.on{ background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:#6b5416; }
+.grid i.hot{ background:linear-gradient(180deg,#8a6f1c,#5c4a14); border-color:var(--gold-dim); }
+
+/* 进度条：鎏金，不用红石 */
+.bar{ background:#141417; border:2px solid #241a0f; box-shadow:inset 0 2px 4px rgba(0,0,0,.7); }
+.bar i{
+  background:linear-gradient(180deg,var(--gold-lt) 0 42%,var(--gold-dim) 42% 72%,#6b5416 72% 100%);
+  box-shadow:0 0 8px rgba(201,162,39,.4), inset 0 1px 0 rgba(255,240,200,.25);
+}
+
+/* 阶段序号：不再是红石绿，回到石砖/金 */
+.stages .n{ background:linear-gradient(180deg,#26262b,#191a1d); border-color:#3a3a41; }
+.stages li.doing .n{
+  background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:var(--gold);
+  color:var(--gold-lt); box-shadow:0 0 8px rgba(201,162,39,.4);
+  animation:breathe 1.4s ease-in-out infinite;
+}
+.stages li.done .n{
+  background:linear-gradient(180deg,#3d3a24,#26230f); border-color:#6b5416; color:var(--gold);
+}
+.stages li.done .st{ color:var(--gold) }
+
+/* 左栏日志坞与卡片：保持黑金，去掉红石左条 */
+.src-card{ border-left:2px solid var(--gold-dim); }
+.db-warn{ background:rgba(201,162,39,.08); border-left:2px solid var(--gold-dim); color:#d8c08a; }
+.db-warn b{ color:var(--gold-lt); }
+.divine-box{
+  background:repeating-linear-gradient(135deg, rgba(201,162,39,.028) 0 7px, transparent 7px 14px), #141417;
+  border:2px dashed var(--line2);
+}
+.code .ln.hit{ background:rgba(201,162,39,.13); box-shadow:inset 3px 0 0 var(--gold-dim); }
+.code .ln.hit .no{ color:var(--gold-lt); }
+.code .ln.hit .tx{ color:#f0dca8; }
+.t-fatal{ box-shadow:0 0 14px rgba(255,77,58,.30), inset 0 0 0 1px rgba(255,77,58,.32); }
+.t-severe{ box-shadow:0 0 12px rgba(255,158,61,.26), inset 0 0 0 1px rgba(255,158,61,.30); }
+
+/* 状态小方块：去掉红石绿，回到金/灰 */
+.mk.ok{ background:#2a2410; color:#e0c470; border-color:#5c4a14; box-shadow:inset 0 0 6px rgba(201,162,39,.22); }
+.mk.no{ background:#1a1a1d; color:#6f7580; border-color:#2f2f36; }
+.mk.wait{ background:#241d0e; color:#c9a86a; border-color:#4a3c18; }
+.logbox li.ok b{ color:var(--gold); }
+.logbox li.warn{ color:var(--warning); }
+
+/* 诊断核心相关：整体移除 */
+.core-wrap,.core3d,.core-ring,.core-block,.core-term,.core-ench,.core-info{ display:none !important; }
+
+/* 扫描标题的小圆点改成金色 */
+.scan-head .dot{
+  width:7px;height:7px;background:var(--gold-dim);flex:none;
+  animation:breathe 1.6s ease-in-out infinite;
+}
+
+
+/* ═══════════════════════════════════════════════════════════════
+   0.9.3 皮肤：黑金诊断工具 + 算卦先生窗口
+   ---------------------------------------------------------------
+   两个视觉世界**分区隔离**，互不打架：
+     左边 = 黑金高级工业（专业工具感，MC 方块材质点缀）
+     右边 = MC 算卦角落（木板 + 桌面 + 书 + 火把暖光）
+   明确删除：红石线路 / 红石灯 / 红石能量 / 诊断核心 / 机械方框 / 工业扫描
+   配色纪律：不出现红石红以外的科技色，不出现紫蓝赛博；强调色只有鎏金 + 火把暖橙
+   ═══════════════════════════════════════════════════════════════ */
+
+:root{
+  /* MC 木质材质 */
+  --wood:#6b4f2e;        /* 深色木板 */
+  --wood-d:#4a3520;
+  --wood-dd:#33251646;
+  --wood-l:#8a6a41;
+  --plank:#5a442a;       /* 桌面 */
+  --book:#8a5a2b;        /* 书封 */
+  --torch:#ffb347;       /* 火把暖光 */
+  --torch-d:#c9702a;
+  --cloth:#7a5b3a;       /* 桌面布料 */
+}
+
+/* ══════════ 两栏骨架 ══════════ */
+.work{
+  grid-template-columns: minmax(0,1fr) 392px;
+  gap:12px;
+}
+.col-tech{ }
+/* 先生窗口：比工具栏更"暖"，用木色描边区分两个世界 */
+.col-dv{
+  background:#2a1f14;
+  border-color:var(--wood-d);
+  border-top-color:var(--wood-l);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.6), inset 0 2px 0 rgba(255,220,160,.07),
+             0 0 0 2px #0a0a0c, 0 6px 0 #08080a, 0 12px 22px rgba(0,0,0,.6);
+}
+.col-dv .colhd{
+  background:linear-gradient(180deg,#4a3520,#2a1f14);
+  border-bottom:2px solid #241a0f;
+  color:var(--gold-lt);
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.14), 0 2px 0 rgba(0,0,0,.6);
+}
+.col-dv .colhd .ix{ border-color:var(--wood-d); border-top-color:var(--wood-l); }
+
+/* ══════════ 左栏：黑金工具 ══════════ */
+.col-tech .colbody{ padding:12px 14px 16px; }
+.col-tech .blk{ margin-bottom:16px; }
+.col-tech .blk:last-child{ margin-bottom:4px; }
+
+/* ══════════ 右栏：算卦角落场景 ══════════ */
+.dv-scene{
+  flex:none;height:262px;position:relative;overflow:hidden;
+  /* 深色木板墙：横向板条 + 木纹噪点 */
+  background:
+    repeating-linear-gradient(180deg,
+      rgba(0,0,0,.26) 0 1px, transparent 1px 27px),
+    repeating-linear-gradient(90deg,
+      rgba(0,0,0,.16) 0 1px, transparent 1px 96px),
+    radial-gradient(circle at 26% 32%, rgba(255,200,130,.06) 0 1px, transparent 1px),
+    radial-gradient(circle at 68% 60%, rgba(0,0,0,.30) 0 2px, transparent 2px),
+    linear-gradient(180deg, var(--wood) 0%, var(--wood-d) 72%, #2e2114 100%);
+  background-size:100% 27px, 96px 100%, 7px 7px, 11px 11px, 100% 100%;
+  border-bottom:3px solid #1d150c;
+  box-shadow:inset 0 -22px 34px rgba(0,0,0,.55);
+}
+/* 火把暖光：纯 CSS 画的光晕，不刺眼 */
+.torch{
+  position:absolute;width:190px;height:210px;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 30%,
+    rgba(255,196,120,.58) 0%, rgba(255,152,62,.30) 30%,
+    rgba(190,96,32,.14) 54%, transparent 74%);
+  mix-blend-mode:screen;
+  animation:flick 2.6s ease-in-out infinite;
+}
+.torch.t1{ top:-46px; left:-56px; }
+.torch.t2{ top:-58px; right:-60px; animation-delay:-1.1s; opacity:.62; }
+@keyframes flick{
+  0%,100%{transform:scale(1) translateY(0);opacity:.95}
+  38%{transform:scale(1.05) translateY(-2px);opacity:1}
+  64%{transform:scale(.97) translateY(1px);opacity:.88}
+}
+/* 地面暗角 */
+.dv-floor{
+  position:absolute;left:0;right:0;bottom:0;height:96px;pointer-events:none;
+  background:linear-gradient(180deg, transparent, rgba(0,0,0,.52));
+}
+/* 桌面：横跨底部的一块木板 + 前沿厚度 */
+.desk{
+  position:absolute;left:-2px;right:-2px;bottom:-2px;height:72px;
+  background:
+    repeating-linear-gradient(90deg, rgba(0,0,0,.22) 0 2px, transparent 2px 84px),
+    radial-gradient(circle at 34% 40%, rgba(255,215,160,.07) 0 1px, transparent 1px),
+    linear-gradient(180deg, #8a6739 0%, #6b4f2e 30%, #43301b 100%);
+  background-size:auto, 9px 9px, 100% 100%;
+  border-top:3px solid #a07c48;
+  box-shadow:0 -4px 0 rgba(0,0,0,.45), inset 0 2px 0 rgba(255,228,185,.14);
+}
+/* 桌上那本书：封面 + 翻开的书页 + 一条烫金 */
+.book{
+  position:absolute;right:22px;bottom:66px;width:92px;height:30px;
+  background:linear-gradient(180deg, #b07c40 0%, #8a5a2b 42%, #5c3a1c 100%);
+  border:2px solid #38230f;
+  border-top-color:#cf9a56;
+  box-shadow:0 4px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,228,185,.3);
+}
+.book::after{       /* 翻开的书页 */
+  content:"";position:absolute;left:7px;right:7px;top:5px;height:11px;
+  background:linear-gradient(180deg,#efe4cb,#c9b894);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6);
+}
+.book .bmark{       /* 书上的金色标记 */
+  position:absolute;left:50%;top:19px;width:26px;height:2px;margin-left:-13px;
+  background:var(--gold);box-shadow:0 0 6px rgba(201,162,39,.85);
+}
+/* 算卦先生：站在桌后，只做呼吸 + 观察两个轻微动作 */
+.dv-figure{
+  position:absolute;left:50%;bottom:60px;margin-left:-48px;width:96px;
+}
+.dv-figure img{
+  width:96px;display:block;image-rendering:pixelated;
+  filter:drop-shadow(0 8px 16px rgba(0,0,0,.85));
+  animation:breathe 3.4s ease-in-out infinite;
+}
+@keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+/* 观察截图：轻微前倾 + 停顿。只做这一个动作 */
+.dv-figure.watch img{ animation:watch 2.2s ease-in-out infinite; }
+@keyframes watch{
+  0%,100%{transform:translateY(0) rotate(0deg)}
+  45%,60%{transform:translateY(2px) rotate(-1.6deg)}
+}
+/* 完成时略微抬头 */
+.dv-figure.done img{ animation:nod 1.4s ease-in-out infinite; }
+@keyframes nod{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+
+/* ══════════ 对话框：黑底金字，MC GUI 感 ══════════ */
+.dv-panel{
+  flex:1;min-height:0;overflow-y:auto;padding:11px 12px;
+  background:
+    radial-gradient(circle at 28% 26%, rgba(255,225,180,.028) 0 1px, transparent 1px),
+    rgba(10,8,6,.94);
+  background-size:8px 8px, 100% 100%;
+  border-bottom:2px solid #1d150c;
+}
+.dv-panel::-webkit-scrollbar{width:7px}
+.dv-panel::-webkit-scrollbar-thumb{background:var(--wood-d);border-radius:3px}
+
+.dv-line{
+  font-size:13.5px;line-height:1.95;color:var(--gold-lt);
+  display:flex;gap:8px;align-items:baseline;margin-bottom:2px;
+}
+.dv-line .cu{color:var(--torch-d);font-family:var(--mono);font-size:11px;flex:none}
+.dv-line .tx{min-width:0;overflow-wrap:anywhere}
+.dv-line .cur{
+  display:inline-block;width:7px;height:14px;background:var(--gold-lt);
+  vertical-align:-2px;animation:blink .7s steps(1) infinite;
+}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+.dv-line.idle{color:#8b7a5e;font-style:italic}
+
+/* 推演算式 */
+.dv-math{margin-top:10px;padding-top:9px;border-top:1px solid #2a1f14}
+.dv-step{
+  display:flex;align-items:baseline;gap:9px;padding:4px 0;
+  font-family:var(--mono);font-size:11px;color:#a89madd;
+  color:#a8967a;
+  opacity:0;transform:translateY(4px);transition:.3s ease;
+}
+.dv-step.show{opacity:1;transform:none}
+.dv-step .lbl{color:var(--torch-d);flex:none;width:44px;letter-spacing:.08em}
+.dv-step .calc{color:#d8c9a8;flex:none}
+.dv-step .arrow{color:var(--torch-d);flex:none}
+.dv-step .gua{color:var(--gold-lt)}
+.dv-step .sym{color:var(--torch);font-size:14px}
+.dv-step .nm{color:#8b7a5e}
+.dv-step .ord{color:#6f6250}
+.dv-step .rv{color:var(--gold-lt)}
+.dv-step .rr{color:var(--gold-lt);font-weight:bold}
+.dv-step .dv-hid{opacity:0;transform:translateY(3px);transition:opacity .26s,transform .26s}
+.dv-sub{margin:1px 0 4px 53px;opacity:0;transform:translateY(4px);transition:.3s ease}
+.dv-sub.show{opacity:1;transform:none}
+
+/* 六爻 */
+.dv-lines{display:flex;flex-direction:column-reverse;gap:4px}
+.dv-lines .yao{display:flex;align-items:center;gap:8px}
+.dv-lines .yl{font-family:var(--mono);font-size:9px;color:#7a6b55;width:13px;flex:none}
+.dv-lines .bar{display:flex;gap:4px;height:6px;width:88px;flex:none}
+.dv-lines .bar span{background:var(--gold-dim);flex:1}
+.dv-lines .bar span.half{background:none;border:1px solid var(--gold-dim)}
+.dv-lines .yao.move .yl{color:var(--torch)}
+.dv-lines .yao.move .bar span{background:var(--torch-d)}
+.dv-lines .yao.move .bar span.half{background:none;border-color:var(--torch-d)}
+
+/* 底部操作条 */
+.dv-actions{
+  flex:none;display:flex;align-items:center;gap:9px;padding:8px 11px;
+  background:linear-gradient(180deg,#241a0f,#1a1209);
+  border-top:1px solid #2a1f14;
+}
+.dv-actions .mini{
+  border:2px solid var(--wood-d);border-top-color:var(--wood-l);border-radius:0;
+  background:linear-gradient(180deg,#4a3520,#33251509);
+  background:linear-gradient(180deg,#4a3520,#332515);
+  box-shadow:0 3px 0 #140d06, inset 0 1px 0 rgba(255,220,160,.14);
+  color:var(--gold-lt);font-size:10px;padding:6px 10px;flex:none;
+}
+.dv-actions .mini:active{ transform:translateY(2px); box-shadow:0 1px 0 #140d06; }
+.dv-note{font-size:9.5px;color:#7a6b55;line-height:1.5;flex:1;min-width:0}
+
+/* ══════════ 卦辞卡：推演结束后定格 ══════════ */
+.dv-gua{
+  margin-top:10px;padding:13px 14px;border:1px solid var(--wood-d);
+  background:linear-gradient(180deg, rgba(74,53,32,.55), rgba(26,18,9,.7));
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.10);
+  display:none;
+}
+.dv-gua.show{display:block}
+.dv-gua .g-top{display:flex;align-items:baseline;gap:9px;margin-bottom:6px}
+.dv-gua .g-name{font-family:var(--mono);font-size:20px;color:var(--gold);letter-spacing:.06em;
+  text-shadow:2px 2px 0 rgba(0,0,0,.75)}
+.dv-gua .g-ord{font-family:var(--mono);font-size:10px;color:#7a6b55}
+.dv-gua .g-sub{font-family:var(--mono);font-size:10.5px;color:#a8967a;line-height:1.85}
+.dv-gua .g-slogan{font-size:12px;color:#c9b490;line-height:1.85;margin-top:8px;
+  padding-left:9px;border-left:2px solid var(--wood-l)}
+.dv-gua .g-warn{margin-top:9px;font-size:10px;color:#9a8560;line-height:1.7}
+
+/* ══════════ 诊断过程折叠：完成后收成一条，把空间让给结果 ══════════ */
+.blk-fold{
+  border:1px solid var(--line);border-radius:2px;
+  background:linear-gradient(180deg,rgba(34,34,39,.7),rgba(16,16,19,.7));
+  overflow:hidden;
+}
+.blk-fold .fold-hd{
+  display:none;align-items:center;gap:8px;padding:8px 11px;cursor:pointer;
+  font-family:var(--mono);font-size:11px;color:var(--gold-dim);letter-spacing:.1em;
+}
+.blk-fold .fold-hd:hover{ color:var(--gold-lt); }
+.blk-fold .fold-hd .mk2{ color:#5ad07a; }
+.blk-fold .fold-hd .more{ margin-left:auto;color:var(--txt-faint);font-size:9.5px; }
+#scan.running .fold-hd{ display:none; }
+#scan.done .fold-hd{ display:flex; }
+#scan.done #grid,
+#scan.done .stages,
+#scan.done .logbox{ display:none; }
+#scan:not(.done) .scan-head{ display:flex; }
+#scan.done .scan-head{ display:none; }
+#scan.done .bar{ margin-bottom:0; }
+
+/* 顶栏能量线：换成低调的鎏金流光，不再是红石 */
+.power{ border-bottom:2px solid #241a0f; box-shadow:inset 0 1px 0 rgba(255,220,160,.05); }
+.power i{
+  background:linear-gradient(90deg,transparent,var(--gold-dim) 32%,var(--gold-lt) 50%,var(--gold-dim) 68%,transparent);
+  filter:none; animation:goldflow 3.4s linear infinite;
+}
+@keyframes goldflow{from{background-position:200% 0}to{background-position:-200% 0}}
+.power.live i{ animation-duration:1.1s; filter:drop-shadow(0 0 5px rgba(201,162,39,.55)); }
+.power::before,.power::after{ display:none; }   /* 红石端子，去掉 */
+
+/* 扫描网格：回到石砖方块，不用红石发光 */
+.grid i{ border:1px solid #0e0e11; background:linear-gradient(180deg,#2b2b31,#1c1c20); }
+.grid i.on{ background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:#6b5416; }
+.grid i.hot{ background:linear-gradient(180deg,#8a6f1c,#5c4a14); border-color:var(--gold-dim); }
+
+/* 进度条：鎏金，不用红石 */
+.bar{ background:#141417; border:2px solid #241a0f; box-shadow:inset 0 2px 4px rgba(0,0,0,.7); }
+.bar i{
+  background:linear-gradient(180deg,var(--gold-lt) 0 42%,var(--gold-dim) 42% 72%,#6b5416 72% 100%);
+  box-shadow:0 0 8px rgba(201,162,39,.4), inset 0 1px 0 rgba(255,240,200,.25);
+}
+
+/* 阶段序号：不再是红石绿，回到石砖/金 */
+.stages .n{ background:linear-gradient(180deg,#26262b,#191a1d); border-color:#3a3a41; }
+.stages li.doing .n{
+  background:linear-gradient(180deg,#5c4a14,#3d2f0b); border-color:var(--gold);
+  color:var(--gold-lt); box-shadow:0 0 8px rgba(201,162,39,.4);
+  animation:breathe 1.4s ease-in-out infinite;
+}
+.stages li.done .n{
+  background:linear-gradient(180deg,#3d3a24,#26230f); border-color:#6b5416; color:var(--gold);
+}
+.stages li.done .st{ color:var(--gold) }
+
+/* 左栏日志坞与卡片：保持黑金，去掉红石左条 */
+.src-card{ border-left:2px solid var(--gold-dim); }
+.db-warn{ background:rgba(201,162,39,.08); border-left:2px solid var(--gold-dim); color:#d8c08a; }
+.db-warn b{ color:var(--gold-lt); }
+.divine-box{
+  background:repeating-linear-gradient(135deg, rgba(201,162,39,.028) 0 7px, transparent 7px 14px), #141417;
+  border:2px dashed var(--line2);
+}
+.code .ln.hit{ background:rgba(201,162,39,.13); box-shadow:inset 3px 0 0 var(--gold-dim); }
+.code .ln.hit .no{ color:var(--gold-lt); }
+.code .ln.hit .tx{ color:#f0dca8; }
+.t-fatal{ box-shadow:0 0 14px rgba(255,77,58,.30), inset 0 0 0 1px rgba(255,77,58,.32); }
+.t-severe{ box-shadow:0 0 12px rgba(255,158,61,.26), inset 0 0 0 1px rgba(255,158,61,.30); }
+
+/* 状态小方块：去掉红石绿，回到金/灰 */
+.mk.ok{ background:#2a2410; color:#e0c470; border-color:#5c4a14; box-shadow:inset 0 0 6px rgba(201,162,39,.22); }
+.mk.no{ background:#1a1a1d; color:#6f7580; border-color:#2f2f36; }
+.mk.wait{ background:#241d0e; color:#c9a86a; border-color:#4a3c18; }
+.logbox li.ok b{ color:var(--gold); }
+.logbox li.warn{ color:var(--warning); }
+
+/* 诊断核心相关：整体移除 */
+.core-wrap,.core3d,.core-ring,.core-block,.core-term,.core-ench,.core-info{ display:none !important; }
+
+/* 扫描标题的小圆点改成金色 */
+.scan-head .dot{
+  width:7px;height:7px;background:var(--gold-dim);flex:none;
+  animation:breathe 1.6s ease-in-out infinite;
+}
+
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ════════ 顶栏 ════════ -->
+  <div class="topbar">
+    <div class="cube">▣</div>
+    <div class="brand">
+      <div class="t1">MINECRAFT</div>
+      <div class="t2">崩 溃 诊 断 终 端</div>
+    </div>
+    <div class="hstat">
+      <span class="pill" id="hInst">实例 —</span>
+      <span class="pill" id="hStage">待机</span>
+      <span class="ver" id="ver">—</span>
+    </div>
+  </div>
+  <div class="power"><i id="power"></i></div>
+
+  <!-- ════════ 主体：左技术界面 / 右算卦先生窗口 ════════ -->
+  <div class="work">
+
+    <!-- ──── 左：诊断工具（黑金，三个区块纵向滚动） ──── -->
+    <section class="col col-tech" id="home">
+      <div class="colhd"><span class="ix">01</span>诊断工具 · DIAGNOSTICS<span class="tag" id="srcTag">SCAN</span></div>
+      <div class="colbody">
+
+        <!-- 输入源 -->
+        <div class="blk">
+          <div class="sec-h">崩 溃 截 图 · SCREENSHOT</div>
+          <div class="shot" id="shotBox">
+            <input type="file" id="shotFile" accept="image/*" style="display:none">
+            <div class="shot-idle">
+              <div class="cam">📷</div>
+              <div class="s1">放入崩溃截图</div>
+              <div class="s2">拖入你的错误画面 · 或点击选择</div>
+            </div>
+            <div class="shot-has">
+              <img id="shotImg" alt="崩溃截图">
+              <div class="sh-meta">
+                <span id="shotName"></span>
+                <button id="shotClear">移除 REMOVE</button>
+              </div>
+            </div>
+          </div>
+          <div class="note">截图仅为<em>辅助输入</em>；不上传也会自动读取 crash-report、latest.log 和 Mod 列表完成诊断。</div>
+        </div>
+
+        <!-- 数据源 -->
+        <div class="blk blk-src">
+          <div class="sec-h">数 据 来 源 · SOURCES</div>
+          <ul class="srcs" id="srcs"></ul>
+        </div>
+
+        <!-- 诊断过程（黑金，无红石） -->
+        <div class="blk blk-fold" id="scan">
+          <div class="fold-hd" id="foldHd">
+            <span class="mk2">✔</span>
+            <span>诊断完成 · COMPLETE</span>
+            <span class="more" id="foldMore">5 阶段 · 点此展开</span>
+          </div>
+          <div class="scan-head"><span class="dot"></span><span id="scanTitle">等待诊断</span></div>
+          <div class="bar"><i id="barFill"></i></div>
+          <div class="pct" id="pct">0%</div>
+          <div class="grid" id="grid"></div>
+          <ol class="stages" id="stages"></ol>
+          <div class="logbox">
+            <div class="sec-h">诊 断 记 录 · DIAGNOSTIC LOG</div>
+            <ul id="dlog"></ul>
+          </div>
+        </div>
+
+        <!-- 技术诊断结果 -->
+        <div class="blk" id="result">
+          <div class="sec-h">技 术 诊 断 · TECHNICAL DIAGNOSIS</div>
+          <div class="ph-box" id="resIdle">
+            <div class="ic">▣</div>
+            <div class="t">尚无诊断结果</div>
+            <div class="s">NO REPORT<br>诊断完成后在此显示<br>错误等级 / 原因 / Mod / 修复</div>
+          </div>
+          <div id="resBody" hidden></div>
+        </div>
+      </div>
+
+      <div class="blk blk-act">
+        <button class="go" id="btnGo" disabled>
+          <span class="big">开 始 分 析</span>
+          <span class="en">ANALYZE CRASH REPORT</span>
+        </button>
+        <div class="foot" id="homeFoot">
+          <button id="btnRescan">重新扫描</button>
+          <button id="btnAdd">没找到崩溃记录？点这里指定游戏目录</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ──── 右：算卦先生窗口（独立视觉世界） ──── -->
+    <section class="col col-dv" id="dvWin">
+      <div class="colhd"><span class="ix">02</span>算 卦 先 生 · DIVINER<span class="tag" id="dvTag">IDLE</span></div>
+      <div class="dv-scene">
+        <!-- 火把暖光 -->
+        <div class="torch t1"></div>
+        <div class="torch t2"></div>
+        <!-- 桌面与书 -->
+        <div class="desk">
+          <div class="book"><span class="bmark"></span></div>
+        </div>
+        <!-- 先生 -->
+        <div class="dv-figure" id="dvChar">
+          <img src="assets/char.png" alt="算卦先生">
+        </div>
+        <div class="dv-floor"></div>
+      </div>
+      <div class="dv-panel">
+        <div id="dvLines"></div>
+        <div class="dv-math" id="dvMath"></div>
+        <div class="dv-gua" id="dvGua">
+          <div class="g-top">
+            <span class="g-name" id="gName">—</span>
+            <span class="g-ord" id="gOrd"></span>
+          </div>
+          <div class="g-sub" id="gSub"></div>
+          <div class="g-slogan" id="gSlogan"></div>
+          <div class="g-warn">卦象随机生成，仅供理解与观看推演过程，<b>不是诊断结论</b>；也请以左侧「技术诊断」为准。</div>
+        </div>
+      </div>
+      <div class="dv-actions">
+        <button class="mini" id="dvSkip">跳过推演 · SKIP</button>
+        <span class="dv-note">卦象随机生成，仅供理解；结论以左侧技术诊断为准</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ════════ 底部：详细日志查看 ════════ -->
+  <section class="dock">
+    <div class="dockhd"><span class="ix">▤</span>详细日志 · VERBOSE LOG<span class="tag" id="dockTag">EMPTY</span></div>
+    <div class="dockbody code" id="codeBox">
+      <div class="empty">诊断完成后点「打开错误位置」，原文与高亮行会显示在这里</div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+<div id="dbg" style="display:none;position:fixed;left:8px;bottom:8px;z-index:999;
+  font:11px/1.6 Consolas,monospace;color:#0f0;background:#000;padding:6px 9px;white-space:pre"></div>
+<script src="divine.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

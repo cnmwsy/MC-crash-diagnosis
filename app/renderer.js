@@ -1,0 +1,1005 @@
+/* ============================================================
+   Minecraft 崩溃诊断终端 · 渲染进程
+   流程：四路输入就绪 → 五阶段诊断（含真实动作）→ 工业风报告
+   诊断内核沿用 gua.json 的 28 卦关键词匹配，只换呈现
+   ============================================================ */
+const $ = s => document.querySelector(s);
+
+/* 全局错误捕获：启动链是 await 链，中间任何一处抛异常都会静默卡死，
+   光看界面只知道"没反应"，不知道卡在哪。把错误攒起来供排查。 */
+window.__errs = [];
+window.addEventListener('error', e => {
+  window.__errs.push((e.message || '') + ' @ ' + (e.filename || '').split(/[\\/]/).pop() + ':' + (e.lineno || '?'));
+});
+window.addEventListener('unhandledrejection', e => {
+  const r = e.reason;
+  window.__errs.push('未处理的 Promise: ' + ((r && r.message) ? r.message : String(r)));
+});
+const esc = s => String(s).replace(/[<>&]/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let GUA = [], REPORTS = [], CURRENT = null, OVERRIDE = null, SHOT = null, tt;
+let lastReport = '', lastLog = '';
+
+function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("on");
+  clearTimeout(tt); tt=setTimeout(()=>t.classList.remove("on"),3000); }
+
+/* ═══ 左栏技术界面 + 右栏先生窗口：两个世界同时在场 ═══ */
+function enterScan(){
+  $("#scan").classList.add("running");
+  $("#scanTitle").textContent = "正在分析 · ANALYZING";
+  $("#hStage").textContent = "诊断中";
+  setDvTag("OBSERVE", true);
+  setDvFigure("watch");
+}
+function resetScan(){
+  $("#scan").classList.remove("running");
+  $("#scanTitle").textContent = "等待诊断";
+  $("#hStage").textContent = "待机";
+  $("#power").classList.remove("live");
+  setDvTag("IDLE", false);
+  setDvFigure("");
+}
+function clearResult(){
+  const b = $("#resBody");
+  b.innerHTML = ""; b.hidden = true;
+  $("#resIdle").hidden = false;
+  const dock = $("#codeBox");
+  dock.innerHTML = '<div class="empty">诊断完成后点「打开错误位置」，原文与高亮行会显示在这里</div>';
+  $("#dockTag").textContent = "EMPTY";
+  const g = $("#dvGua"); if(g) g.classList.remove("show");
+}
+/* 右栏先生窗口的状态 */
+function setDvTag(t, hot){
+  const e = $("#dvTag"); if(!e) return;
+  e.textContent = t;
+  e.classList.toggle("gold", !!hot);
+}
+function setDvFigure(cls){
+  const f = $("#dvChar"); if(!f) return;
+  f.classList.remove("watch", "done");
+  if(cls) f.classList.add(cls);
+}
+
+/* 右栏等待态：没开始诊断时别空着一块，给一句引导 */
+function dvIdle(){
+  const box = $("#dvLines");
+  if(!box) return;
+  box.innerHTML =
+    '<div class="dv-line idle"><span class="cu">»</span>' +
+    '<span class="tx">把崩溃丢进来，我给你算一卦。</span></div>' +
+    '<div class="dv-line idle"><span class="cu">»</span>' +
+    '<span class="tx">卦只是给你一个理解的角度——真正的原因，看左边。</span></div>';
+}
+
+/* 诊断过程折叠 / 展开 */
+$("#foldHd").onclick = () => {
+  const s = $("#scan");
+  if(s.classList.contains("done")){
+    s.classList.add("running");
+    $("#foldMore").textContent = "点此收起";
+    $("#scanTitle").textContent = "诊断过程 · PROCESS";
+  }else{
+    s.classList.remove("running");
+    s.classList.add("done");
+    $("#foldMore").textContent = "点此展开";
+  }
+};
+
+/* ═══════════════ 启动 ═══════════════ */
+async function init(){
+  if(/[?&]debug=1/.test(location.search)){
+    const d=$("#dbg"); d.style.display="block";
+    const app=document.getElementById("app");
+    const upd=()=>{ d.textContent =
+      "innerW  "+window.innerWidth+"\n"+
+      "outerW  "+window.outerWidth+"\n"+
+      "docW    "+document.documentElement.clientWidth+"\n"+
+      "dpr     "+window.devicePixelRatio+"\n"+
+      "screen  "+window.screen.width+"x"+window.screen.height+"\n"+
+      "appW    "+(app?Math.round(app.getBoundingClientRect().width):"?")+
+      "\nappX    "+(app?Math.round(app.getBoundingClientRect().left):"?")+
+      "\nzoom    "+(window.visualViewport?window.visualViewport.scale:"?"); };
+    upd(); setInterval(upd,500);
+    const doc=document.documentElement, body=document.body;
+    const wide=[...document.querySelectorAll("*")]
+      .filter(e=>e.getBoundingClientRect().right > doc.clientWidth+2)
+      .slice(0,6)
+      .map(e=>e.tagName.toLowerCase()+"."+(e.className||"").toString().slice(0,22)+
+                "@"+Math.round(e.getBoundingClientRect().right));
+    const stat=()=>{
+      const g=document.querySelector("#grid i");
+      const gs=g?(getComputedStyle(g).backgroundColor+" cls="+(g.className||"(空)")):"no-cell";
+      const gEl=document.getElementById("grid");
+      const srcsEl=document.getElementById("srcs");
+      document.title="W"+window.innerWidth+" D"+window.devicePixelRatio+
+      " bd"+Math.round(body.getBoundingClientRect().width)+
+      " sc"+Math.round(body.scrollWidth)+" | grid:"+gs+
+      " gW="+(gEl?Math.round(gEl.getBoundingClientRect().width):"?")+
+      " | "+wide.join(" ; ")+
+      " | srcs="+document.querySelectorAll("#srcs li").length+
+      " scanTag="+((document.getElementById("scanTag")||{}).textContent)+
+      " hStage="+((document.getElementById("hStage")||{}).textContent)+
+      " resTag="+((document.getElementById("resTag")||{}).textContent)+
+      " scanIdleHidden="+((document.getElementById("scanIdle")||{hidden:"?"}).hidden)+
+      " resLen="+((document.getElementById("resBody")||{}).innerHTML||"").length;
+    };
+    stat(); setInterval(stat,500);
+  }
+  try{ $("#ver").textContent = "v" + await window.guaguo.ver(); }catch(e){}
+  try{ window.guaguo.onNew(onNewCrash); }catch(e){}
+  try{ GUA = await (await fetch("gua.json")).json(); }catch(e){ GUA=[]; }
+  await refresh();
+  dvIdle();
+  if(/[?&]auto=1/.test(location.search)) analyzeFlow();
+}
+
+async function refresh(){
+  try{ const r = await window.guaguo.scan(); REPORTS = r.reports || []; }
+  catch(e){ REPORTS = []; }
+  if(REPORTS.length){
+    CURRENT = REPORTS[0];
+    $("#btnGo").disabled = false;
+  }else{
+    CURRENT = null;
+    $("#btnGo").disabled = true;
+  }
+  renderSources();
+  const inst = CURRENT ? (CURRENT.instance || "") : (OVERRIDE ? OVERRIDE.instance : "");
+  const tag = $("#hInst");
+  if(tag) tag.textContent = inst ? ("实例 " + inst) : "实例 —";
+  const st = $("#srcTag");
+  if(st){ st.textContent = (CURRENT || OVERRIDE) ? "READY" : "NO DATA";
+         st.classList.toggle("gold", !!(CURRENT || OVERRIDE)); }
+}
+
+async function onNewCrash(){
+  const prev = CURRENT ? CURRENT.path : "";
+  await refresh();
+  dvIdle();
+  if(!CURRENT || CURRENT.path === prev) return;
+  toast("检测到新的崩溃记录 · 重新扫描完成");
+}
+
+/* ═══════════════ 四路输入状态 ═══════════════ */
+async function renderSources(){
+  const ul = $("#srcs");
+  const rows = [];
+
+  // 1) crash-report
+  const hasRep = !!(CURRENT || OVERRIDE);
+  rows.push({ ok: hasRep, name:"crash-report.txt",
+               st: hasRep ? (OVERRIDE ? "拖入文件" : (CURRENT.instance||"已就绪")) : "未找到" });
+
+  // 2) latest.log —— 现去问主进程
+  let logInfo = { ok:false };
+  if(CURRENT){
+    try{ logInfo = await window.guaguo.latestLog({ reportPath: CURRENT.path }); }catch(e){}
+  }
+  lastLog = logInfo.ok ? logInfo.content : "";
+  rows.push({ ok: !!logInfo.ok, name:"latest.log",
+               st: logInfo.ok ? fmtSize(logInfo.size) + (logInfo.tail ? " (仅尾部)" : "") : "该实例无此文件" });
+
+  // 3) Mod 列表 —— 扫描阶段才知道，先显示"待扫描"
+  rows.push({ ok: false, wait:true, name:"Mod 列表", st:"分析时扫描" });
+
+  // 4) 崩溃截图（辅助）
+  rows.push({ ok: !!SHOT, name:"崩溃截图（辅助）", st: SHOT ? "已上传" : "未上传" });
+
+  ul.innerHTML = rows.map(r => `<li>
+    <span class="mk ${r.wait?'wait':(r.ok?'ok':'no')}">${r.wait?'…':(r.ok?'√':'×')}</span>
+    <span class="nm">${esc(r.name)}</span>
+    <span class="st ${r.ok?'ok':''}">${esc(r.st)}</span>
+  </li>`).join("");
+}
+const fmtSize = b => b<1024 ? b+" B" : b<1048576 ? (b/1024).toFixed(0)+" KB" : (b/1048576).toFixed(1)+" MB";
+
+/* ═══════════════ 错误等级：Minecraft 稀有度阶梯 ═══════════════
+   等级是直接展示给玩家看的，写错就会把"存档丢了"显示成"小事"，所以锁死。
+   刻意只用 MC 物品品质色里不含紫的几档 —— 紫色留给附魔，不用于报错。 */
+const TIER = {
+  common:   { lv:1, name:'常见', en:'COMMON',   cls:'t-common',   color:'#d8dde3' },
+  uncommon: { lv:2, name:'少见', en:'UNCOMMON', cls:'t-uncommon', color:'#8fa3b8' },
+  rare:     { lv:3, name:'稀有', en:'RARE',     cls:'t-rare',     color:'#5ad07a' },
+  severe:   { lv:4, name:'严重', en:'SEVERE',   cls:'t-severe',   color:'#ff9e3d' },
+  fatal:    { lv:5, name:'致命', en:'FATAL',    cls:'t-fatal',    color:'#ff4d3a' },
+};
+/* 注意：tierOf 会被 test-extreme.js 单独抽出来注入执行，
+   所以里面不能引用外部常量，全部写死在函数体内。 */
+function tierOf(g){
+  if(!g) return TIER.common;
+  if(g.name === '埋 骨') return TIER.fatal;   // 存档骨架坏了 = 玩家丢档，顶格
+  switch(g.cat){
+    case '存档':   return TIER.severe;    // 其它存档类问题：进不去那个世界
+    case '加载器': return TIER.severe;    // 根本起不来
+    case 'Mod':    return TIER.rare;
+    case '系统':   return TIER.uncommon;
+    default:       return TIER.common;
+  }
+}
+
+/* 拖进来的东西是哪一类：截图 / 崩溃报告 / 不认 */
+function classifyDrop(name, mime){
+  const n = String(name || '');
+  const m = String(mime || '').toLowerCase();
+  if(m.startsWith('image/')) return 'image';
+  if(/\.(png|jpe?g|webp|gif|bmp)$/i.test(n)) return 'image';
+  if(/\.(txt|log|json)$/i.test(n)) return 'report';
+  if(m === 'text/plain' || m === 'application/json') return 'report';
+  return 'other';
+}
+
+/* ═══════════════ 拖拽：截图 / 崩溃报告 ═══════════════ */
+const shotBox = $("#shotBox"), shotFile = $("#shotFile");
+shotBox.onclick = e => { if(e.target.id !== "shotClear") shotFile.click(); };
+shotFile.onchange = e => { const f=e.target.files[0]; if(f) takeShot(f); };
+$("#shotClear").onclick = e => { e.stopPropagation(); clearShot(); };
+
+shotBox.ondragover = e => { e.preventDefault(); shotBox.classList.add("on"); };
+shotBox.ondragleave = () => shotBox.classList.remove("on");
+shotBox.ondrop = e => {
+  e.preventDefault(); shotBox.classList.remove("on");
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  const kind = classifyDrop(f.name, f.type);
+  if(kind === "image") takeShot(f);
+  else if(kind === "report") useTextReport(f);
+  else toast("不认识的文件类型：" + (f.name||""));
+};
+
+function takeShot(f){
+  if(f.size > 8*1024*1024) return toast("图片超过 8MB");
+  const r = new FileReader();
+  r.onload = ev => {
+    SHOT = { name:f.name, size:f.size, dataUrl:ev.target.result };
+    $("#shotImg").src = SHOT.dataUrl;
+    $("#shotName").textContent = f.name + " · " + fmtSize(f.size);
+    shotBox.classList.add("filled");
+    renderSources();
+    toast("截图已附加（辅助信息，不参与判定）");
+  };
+  r.readAsDataURL(f);
+}
+function clearShot(){
+  SHOT = null; shotBox.classList.remove("filled"); $("#shotFile").value = "";
+  renderSources();
+}
+async function useTextReport(f){
+  if(f.size > 8*1024*1024) return toast("文件超过 8MB");
+  const txt = await f.text();
+  if(!txt || txt.trim().length < 8) return toast("文件是空的");
+  OVERRIDE = { content:txt, instance:f.name, file:f.name, size:f.size, mtime:Date.now() };
+  await renderSources();
+  toast("已读入 " + f.name + "，点「开始分析」");
+}
+/* 拖到窗口任意处也认文本崩溃报告 */
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", async e => {
+  e.preventDefault();
+  if(e.target && shotBox.contains(e.target)) return;     // 已经在截图框处理过了
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  const kind = classifyDrop(f.name, f.type);
+  if(kind === "report") useTextReport(f);
+  else if(kind === "other") toast("只认崩溃报告（txt/log/json）和截图");
+});
+
+
+
+
+/* ═══════════════ 五阶段诊断 ═══════════════ */
+const STAGES = [
+  { cn:"扫描世界核心数据", en:"SCAN WORLD CORE" },
+  { cn:"解析崩溃日志",     en:"PARSE CRASH LOG" },
+  { cn:"检测 Mod 依赖关系", en:"CHECK DEPENDENCIES" },
+  { cn:"定位冲突文件",     en:"LOCATE CONFLICT" },
+  { cn:"生成修复方案",     en:"BUILD FIX PLAN" },
+];
+
+let pct = 0, logList = [];
+function buildScanUI(){
+  $("#stages").innerHTML = STAGES.map((s,i)=>
+    `<li id="stg${i}"><span class="n">${i+1}</span>
+     <span class="tx"><b>${s.cn}</b><i>${s.en}</i></span>
+     <span class="st"></span></li>`).join("");
+  $("#grid").innerHTML = Array.from({length:64},()=>"<i></i>").join("");
+  $("#dlog").innerHTML = "";
+  pct = 0; logList = [];
+  $("#barFill").style.width = "0%"; $("#pct").textContent = "0%";
+  $("#power").classList.add("live");        // 红石能量：只在诊断时流动
+}
+function setPct(v){
+  pct = v; $("#barFill").style.width = v + "%"; $("#pct").textContent = v + "%";
+  const cells = $("#grid").children, n = cells.length, lit = Math.round(n * v/100);
+  for(let i=0;i<n;i++){
+    cells[i].className = i < lit ? (v>=100 ? "hot" : "on") : "";
+  }
+}
+function markStage(i, state){
+  const li = $("#stg"+i); if(!li) return;
+  li.className = state;
+  li.querySelector(".st").textContent = state==="done" ? "✔" : state==="warn" ? "!" : state==="doing" ? "▸" : "";
+  if(state === "doing") uiTick();          // 阶段切换：一声干脆的咔哒
+}
+function dlog(text, kind){
+  const li = document.createElement("li");
+  li.className = kind;
+  li.innerHTML = "<b>" + (kind==="ok"?"[√]":kind==="warn"?"[!]":"[▸]") + "</b><span>" + esc(text) + "</span>";
+  $("#dlog").appendChild(li);
+}
+
+async function analyze(hold){
+  if(!CURRENT && !OVERRIDE) return toast("没有可分析的崩溃记录");
+  clearResult(); enterScan(); buildScanUI();
+  await sleep(120);
+
+  /* ── 阶段 1：扫描世界核心数据 ── */
+  markStage(0,"doing"); dlog("正在定位游戏实例目录…","doing");
+  setPct(8); await sleep(420);
+
+  let instDir = null;
+  if(CURRENT){
+    instDir = CURRENT.path.replace(/[\\/]crash-reports[\\/][^\\/]+$/i,"");
+  }
+  if(instDir){
+    dlog("实例目录：" + instDir, "ok");
+  }else{
+    dlog("实例目录：随拖入文件，无固定路径", "warn");
+  }
+  setPct(20); markStage(0,"done");
+
+  /* ── 阶段 2：解析崩溃日志 ── */
+  markStage(1,"doing"); dlog("读取 crash-report…","doing");
+  setPct(30); await sleep(380);
+
+  let content = "", f = null;
+  if(OVERRIDE){ content = OVERRIDE.content; f = OVERRIDE; }
+  else{
+    const res = await window.guaguo.read(CURRENT.path);
+    content = res.ok ? res.content : ""; f = CURRENT;
+  }
+  lastReport = content;
+  if(content){
+    dlog("已读取 " + (f.file||"crash-report") + "（" + fmtSize(content.length) + "）","ok");
+    const ex = (content.match(/^Description:\s*(.+)$/m)||[])[1];
+    if(ex) dlog("崩溃描述：" + ex.trim().slice(0,60), "ok");
+    const mv = (content.match(/Minecraft Version:?\s*([0-9][0-9A-Za-z.\-_]*)/i)||[])[1];
+    if(mv) dlog("游戏版本：" + mv, "ok");
+    if(lastLog) dlog("已读取 latest.log（" + fmtSize(lastLog.length) + "，仅取尾部）","ok");
+    else dlog("该实例没有 latest.log，跳过","warn");
+  }else{
+    dlog("读取崩溃日志失败","warn");
+  }
+  setPct(48); markStage(1, content ? "done" : "warn");
+
+  /* ── 阶段 3：检测 Mod 依赖关系 ── */
+  markStage(2,"doing"); dlog("解析 Mod 列表…","doing");
+  setPct(56); await sleep(420);
+
+  const modRows = parseModList(content);
+  if(modRows.length){
+    dlog("Mod 列表：共 " + modRows.length + " 个模组","ok");
+    // 版本不匹配扫描
+    const gv = (content.match(/Minecraft Version:?\s*([0-9][0-9A-Za-z.\-_]*)/i)||[])[1] || null;
+    const bad = modRows.filter(r => gv && r.ver && r.ver !== gv);
+    if(bad.length){
+      dlog("发现 " + bad.length + " 个模组版本与游戏不符","warn");
+      bad.slice(0,3).forEach(b => dlog("  " + b.jar + " → 标称 " + b.ver, "warn"));
+    }else{
+      dlog("所有模组版本与游戏版本一致","ok");
+    }
+  }else{
+    dlog("这份报告里没有 Mod 列表（原版实例？）","warn");
+  }
+  setPct(68); markStage(2,"done");
+
+  /* ── 阶段 4：定位冲突文件 ── */
+  markStage(3,"doing"); dlog("检索故障模块…","doing");
+  setPct(76); await sleep(460);
+
+  const hit = diagnose(content);
+  const cul = findCulprit(content);
+  if(hit) dlog("匹配到错误类型：" + (hit.g.en||hit.g.name) + "","ok");
+  else     dlog("未匹配到已知错误类型","warn");
+  if(cul){
+    dlog("点名模块：" + (cul.name || cul.id), "ok");
+    let located = null;
+    if(f && f.path){
+      try{
+        const lm = await window.guaguo.locateMod({ reportPath:f.path, modid:cul.id, jar:cul.jar });
+        if(lm.ok) located = lm.path;
+        else if(lm.modsDir) located = null;
+      }catch(e){}
+    }
+    if(located){ cul.file = located; dlog("已在磁盘定位：" + located.split(/[\\/]/).pop(), "ok"); }
+    else dlog("未能在本机 mods 目录定位该文件","warn");
+  }else{
+    dlog("报告未点名具体模块","warn");
+  }
+  setPct(90); markStage(3, cul ? "done" : "warn");
+
+  /* ── 阶段 5：生成修复方案 ── */
+  markStage(4,"doing"); dlog("汇总修复步骤…","doing");
+  setPct(96); await sleep(400);
+  const plan = buildPlan(hit, cul);
+  plan.forEach((s,i) => dlog("方案 " + (i+1) + "：" + s.slice(0,42), "ok"));
+  dlog("诊断完成","ok");
+  setPct(100); await sleep(340);
+  $("#power").classList.remove("live");
+  markStage(4,"done");
+  await sleep(260);
+  LAST_RESULT = { hit, cul, f, plan };
+  /* 推演模式下先按住结果，等方块人演完再放出来 */
+  if(hold) return;
+  renderResult(hit, cul, f, plan);
+}
+
+let LAST_RESULT = null;
+
+/**
+ * 「开始分析」的真实入口。
+ * 顺序：后台跑完真实分析 → 用结果生成台词演一遍推演 → 浮层收起 → 出正式结果。
+ * 卦象是随机的，但台词永远来自 LAST_RESULT，所以不会和结论打架。
+ */
+async function analyzeFlow(){
+  if(DIVINE_ON) return;
+  DIVINE_ON = true;
+  try{
+    await analyze(true);                 // 后台真实分析（中栏五阶段照常跑）
+    if(LAST_RESULT) await runDivine(LAST_RESULT);
+  }catch(e){
+    const msg = (e && e.message) ? e.message : String(e);
+    window.__errs.push("analyzeFlow: " + msg);
+    toast("推演出错：" + msg);
+  }
+  DIVINE_ON = false;
+  if(LAST_RESULT){
+    const { hit, cul, f, plan } = LAST_RESULT;
+    renderResult(hit, cul, f, plan);
+  }
+}
+let DIVINE_ON = false;
+
+/* 从 Forge 报告尾部的 Mod List 表解析： [显示名] jar列|...|modid|版本| */
+function parseModList(text){
+  const out = [];
+  const re = /\[([^\]]{1,60})\]\s*([^|\n]{1,90})\|([^|\n]{1,60})\|([^|\n]{1,40})\|/g;
+  let m;
+  while((m = re.exec(text)) !== null){
+    out.push({ name:m[1].trim(), jar:m[2].trim(), id:m[3].trim(), ver:m[4].trim() });
+  }
+  return out;
+}
+
+function buildPlan(hit, cul){
+  const steps = [];
+  if(cul) steps.push("先把 " + (cul.name || cul.id) + " 移出 mods 文件夹，一次只动这一个");
+  if(hit) steps.push(...hit.g.steps);
+  if(!hit && !cul) steps.push("这份报告里没有可识别的错误特征，换一份崩溃记录再试");
+  return steps;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   推演浮层 · 方块人算卦演示
+   ---------------------------------------------------------------
+   ⚠️ 卦象数字是**随机**的（纯前端演出，用户明确要的占卜感）。
+      但对话框里的每一句话都从真实诊断结果里取，**不会说错**——
+      卦象只提供画面和节奏，结论永远来自崩溃分析内核。
+   ═══════════════════════════════════════════════════════════════ */
+let dvSkipFlag = false, dvRunning = false;
+
+/* ── 意象词：每个八卦一句"象"的说法 ──
+   这只是**体验文案**，不是卦辞，也不是诊断结论。
+   写成数据而不是散在代码里，是为了能一眼看出哪些是编的。 */
+const TRI_IMAGERY = {
+  qian: '刚健自强，推动万物',
+  dui:  '言语相悦，交涉往来',
+  li:   '光明附丽，照见其形',
+  zhen: '雷动而起，惊破沉寂',
+  xun:  '风行无形，渗透渐入',
+  kan:  '险陷相叠，深不可测',
+  gen:  '止于其所，静而后动',
+  kun:  '厚德载物，顺承包容'
+};
+/* 把卦象翻成一句象征（体验文案，界面会标注它不是结论） */
+function guaSlogan(c){
+  return c.upper.tri.name + '在上、' + c.lower.tri.name + '在下——' +
+         TRI_IMAGERY[c.upper.tri.key] + '，' + TRI_IMAGERY[c.lower.tri.key] + '。';
+}
+
+/* 按错误大类挑措辞。同一类诊断说同一套话，不同类才换说法，
+   这样玩家能从台词本身猜出"这是哪一类问题"。 */
+const CAT_LINE = {
+  'Mod':    '这个异常不是世界本身的问题，是外来的力量之间撞了。',
+  '加载器': '连世界的门都没推开——问题出在装载这一层，还没进游戏。',
+  '存档':   '出问题的不是世界里的东西，是这个世界的骨架本身。',
+  '系统':   '检测到世界规则和当前运行环境没法完全对上。'
+};
+const CAT_TAIL = {
+  'Mod':    '正在比对模组之间的版本和依赖……',
+  '加载器': '正在检查启动器与核心的匹配……',
+  '存档':   '正在核对世界文件的完整性……',
+  '系统':   '正在核对 Java、内存与运行环境……'
+};
+
+/* 台词生成：全部依据真实诊断，不掺随机、不掺编造 */
+function divineLines(ctx){
+  const { hit, cul } = ctx;
+  const cat = hit ? (hit.g.cat || "") : "";
+  const L = [];
+  L.push("检测到异常数据……");
+  L.push(hit ? ("推演指向：" + (hit.g.title || hit.g.name)) : "正在推演异常来源……");
+
+  if(cat && CAT_LINE[cat]) L.push(CAT_LINE[cat]);
+
+  if(cul){
+    const who = cul.name || cul.id;
+    L.push("表面看到的异常未必是核心问题。");
+    if(cul.mismatch === true){
+      /* 必须点名是哪���——不然玩家看完不知道该动哪个文件 */
+      L.push("它跟自己的版本号对不上：" + who + "，先把它挪出去。");
+    }else if(cul.ev){
+      L.push("但证据指向了它：" + who);
+    }else{
+      L.push("顺着日志往下看，锁定了它：" + who);
+    }
+  }else{
+    L.push("日志没有点名任何模块。");
+  }
+
+  L.push(cat && CAT_TAIL[cat] ? CAT_TAIL[cat] : "正在检查 Mod、配置以及版本关系……");
+  L.push(cul ? "已经找到问题来源。" : "暂时没能锁定具体来源。");
+  return L;
+}
+
+/* 单行打字机 */
+async function dvSay(text){
+  const box = $("#dvLines");
+  const row = document.createElement("div");
+  row.className = "dv-line";
+  row.innerHTML = '<span class="cu">»</span><span class="tx"></span><span class="cur"></span>';
+  box.appendChild(row);
+  const tx = row.querySelector(".tx");
+  const cur = row.querySelector(".cur");
+  for(let i = 1; i <= text.length; i++){
+    if(dvSkipFlag){ tx.textContent = text; break; }
+    tx.textContent = text.slice(0, i);
+    await sleep(22);
+  }
+  cur.remove();
+  await sleep(dvSkipFlag ? 0 : 340);
+  while(box.children.length > 4) box.removeChild(box.firstChild);
+}
+
+/* 算式逐条亮出；sub 是另起一行的附图（六爻图） */
+function dvStep(lbl, html, sub){
+  const box = $("#dvMath");
+  const el = document.createElement("div");
+  el.className = "dv-step";
+  el.innerHTML = '<span class="lbl">' + esc(lbl) + '</span>' + html;
+  box.appendChild(el);
+  if(sub){
+    const s = document.createElement("div");
+    s.className = "dv-sub";
+    s.innerHTML = sub;
+    box.appendChild(s);
+    requestAnimationFrame(() => s.classList.add("show"));
+  }
+  requestAnimationFrame(() => el.classList.add("show"));
+  return el;
+}
+/* 余数为 0 时，术数记作满数（0→8）；不写清楚玩家会以为算错了 */
+function dvRemTxt(roll){
+  return roll.remainder === 0
+    ? (roll.dividend + ' ÷ ' + roll.divisor + ' 余 0 <span class="nm">（记满数 ' + roll.divisor + '）</span>')
+    : (roll.dividend + ' ÷ ' + roll.divisor + ' 余 ' + roll.remainder);
+}
+function dvPause(ms){ return dvSkipFlag ? sleep(0) : sleep(ms); }
+
+/* ── 数字滚动：从被除数一路滚到余数，制造"算出来"的感觉 ──
+   注意这是**演出**。真实余数始终是 roll.remainder，滚动的只是中间帧。 */
+async function dvRoll(roll, slot){
+  const el = slot.querySelector(".rv");
+  const start = roll.dividend;
+  const end = roll.remainder;
+  if(dvSkipFlag){ el.textContent = start; await sleep(0); return; }
+  const steps = Math.min(26, Math.max(3, Math.abs(start - end)));
+  for(let i = 0; i <= steps; i++){
+    const v = Math.round(start + (end - start) * (i / steps));
+    el.textContent = v;
+    await sleep(Math.max(14, 260 / steps));
+  }
+  el.textContent = start;                 // 定格在被除数上
+  await sleep(120);
+}
+
+/* 算式：先出现骨架，再让数字滚到位，最后补余数和卦符 */
+function dvStepRoll(lbl, roll, trigram, extraCls){
+  const box = $("#dvMath");
+  const el = document.createElement("div");
+  el.className = "dv-step";
+  el.innerHTML =
+    '<span class="lbl">' + esc(lbl) + '</span>' +
+    '<span class="calc"><span class="rv">' + roll.dividend + '</span>' +
+      ' ÷ ' + roll.divisor + ' 余 <span class="rr"></span></span>' +
+    '<span class="arrow dv-hid">→</span>' +
+    '<span class="sym dv-hid">' + trigram.sym + '</span>' +
+    '<span class="gua dv-hid">' + trigram.name + '卦</span>' +
+    '<span class="nm dv-hid">（' + trigram.nat + '）</span>';
+  box.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("show"));
+  return el;
+}
+/* 滚完数字后，逐个点亮箭头 / 卦符 / 卦名 */
+async function dvReveal(el, roll){
+  const rr = el.querySelector(".rr");
+  rr.textContent = roll.remainder;
+  rr.classList.add("dv-hid");
+  requestAnimationFrame(() => rr.classList.remove("dv-hid"));
+  await dvPause(240);
+  if(roll.remainder === 0){
+    el.insertAdjacentHTML("beforeend",
+      ' <span class="nm dv-hid">（余 0 记满数 ' + roll.divisor + '）</span>');
+  }
+  await dvPause(320);
+  el.querySelectorAll(".dv-hid").forEach(n => n.classList.remove("dv-hid"));
+  await dvPause(160);
+}
+
+
+/* 六爻图：标记动爻 */
+function dvYaoHtml(lines, moveIdx){
+  const names = ["初","二","三","四","五","上"];
+  const out = ['<div class="dv-lines">'];
+  for(let i = 5; i >= 0; i--){                 // 视觉上爻在上
+    const yang = !!lines[i];
+    const bar = yang ? '<span></span>'
+                     : '<span class="half"></span><span class="half"></span>';
+    out.push('<div class="yao' + (i === moveIdx ? ' move' : '') + '">' +
+             '<span class="yl">' + names[i] + '</span>' +
+             '<span class="bar">' + bar + '</span></div>');
+  }
+  out.push('</div>');
+  return out.join("");
+}
+/* 六爻逐条画出：上爻在最上，从上往下依次点亮 */
+async function dvDrawYao(lines, moveIdx, holder){
+  holder.innerHTML = dvYaoHtml(lines, moveIdx);
+  const yaos = holder.querySelectorAll(".yao");
+  for(const y of yaos){
+    if(dvSkipFlag){ y.classList.add("drawn"); continue; }
+    y.classList.add("drawn");
+    uiTick();
+    await sleep(165);
+  }
+  await dvPause(200);
+}
+
+/**
+ * 完整推演演出。
+ * @param ctx {hit, cul}  真实诊断结果 —— 台词全部由它生成
+ * @returns Promise 演出结束（或被跳过）
+ */
+async function runDivine(ctx){
+  if(dvRunning) return;
+  dvRunning = true; dvSkipFlag = false;
+  /* 不再有全屏浮层——演出就在右栏「算卦先生窗口」里播，
+     左栏技术诊断同时在跑，两个世界互不遮挡。 */
+  $("#dvLines").innerHTML = "";
+  $("#dvMath").innerHTML = "";
+  const g = $("#dvGua"); if(g) g.classList.remove("show");
+  setDvFigure("watch");
+
+  const c = window.divine.cast();
+  LAST_CAST = c;                      // 卦辞卡要用这卦，存起来
+
+  /* ① 观察 */
+  setDvTag("观察", true);
+  await dvSay("让我看看这个异常记录。");
+  await dvPause(500);
+  await dvSay("正在推演异常来源……");
+
+  /* ② 上卦：数字滚到位再亮卦符 */
+  setDvTag("上卦", true);
+  const up = c.upper;
+  const elUp = dvStepRoll("上卦", up, up.tri);
+  await dvRoll(up, elUp);
+  await dvReveal(elUp, up);
+  await dvPause(220);
+
+  /* ③ 下卦 */
+  setDvTag("下卦", true);
+  const lo = c.lower;
+  const elLo = dvStepRoll("下卦", lo, lo.tri);
+  await dvRoll(lo, elLo);
+  await dvReveal(elLo, lo);
+  await dvPause(220);
+
+  /* ④ 本卦：六爻逐条画出，然后卦名才出现（这是全场高潮） */
+  setDvTag("本卦", true);
+  const box = $("#dvMath");
+  const stepBen = document.createElement("div");
+  stepBen.className = "dv-step";
+  stepBen.innerHTML = '<span class="lbl">本卦</span>' +
+    '<span class="gua dv-hid">' + c.ben.name + '</span>' +
+    '<span class="ord dv-hid">第 ' + c.ben.order + ' 卦</span>';
+  box.appendChild(stepBen);
+  requestAnimationFrame(() => stepBen.classList.add("show"));
+  const subBen = document.createElement("div");
+  subBen.className = "dv-sub";
+  box.appendChild(subBen);
+  requestAnimationFrame(() => subBen.classList.add("show"));
+  $("#dvChar").classList.add("focus");
+  await dvDrawYao(c.ben.lines, c.move.idx, subBen);
+  stepBen.querySelectorAll(".dv-hid").forEach(n => n.classList.remove("dv-hid"));
+  uiTick();
+  await dvPause(300);
+  $("#dvChar").classList.remove("focus");
+
+  /* ⑤ 分析：台词全部来自真实诊断 */
+  setDvTag("分析", true);
+  const lines = divineLines(ctx);
+  await dvSay(lines[1]);
+  if(lines[2]){ await dvSay(lines[2]); }
+
+  /* ⑥ 动爻 */
+  setDvTag("动爻", true);
+  const elMv = dvStepRoll("动爻", c.move, { sym:'', name:c.move.posName + '爻动', nat:'' });
+  await dvRoll(c.move, elMv);
+  await dvReveal(elMv, c.move);
+  await dvPause(200);
+
+  /* ⑦ 变卦 */
+  setDvTag("变卦", true);
+  const stepBian = document.createElement("div");
+  stepBian.className = "dv-step";
+  stepBian.innerHTML = '<span class="lbl">变卦</span>' +
+    '<span class="gua dv-hid">' + c.bian.name + '</span>' +
+    '<span class="ord dv-hid">第 ' + c.bian.order + ' 卦</span>';
+  box.appendChild(stepBian);
+  requestAnimationFrame(() => stepBian.classList.add("show"));
+  const subBian = document.createElement("div");
+  subBian.className = "dv-sub";
+  box.appendChild(subBian);
+  requestAnimationFrame(() => subBian.classList.add("show"));
+  await dvDrawYao(c.bian.lines, c.move.idx, subBian);
+  stepBian.querySelectorAll(".dv-hid").forEach(n => n.classList.remove("dv-hid"));
+  await dvPause(240);
+
+  /* ⑧ 收尾台词：全部来自真实诊断 */
+  setDvTag("解释", true);
+  for(let i = (lines[2] ? 3 : 2); i < lines.length; i++) await dvSay(lines[i]);
+
+  /* ⑨ 卦辞定格 */
+  showGuaCard(c);
+  setDvFigure("done");
+  setDvTag("卦辞已出", true);
+  await dvPause(500);
+
+  dvRunning = false;
+}
+
+/** 卦辞卡：推演结束后定格在右栏。
+ *  必须写明"不是诊断结论"——玩家很容易把卦当成答案。 */
+function showGuaCard(c){
+  $("#gName").textContent = c.ben.name;
+  $("#gOrd").textContent  = "第 " + c.ben.order + " 卦";
+  $("#gSub").innerHTML =
+    "上 " + esc(c.upper.tri.sym) + " " + esc(c.upper.tri.name) + "（" + esc(c.upper.tri.nat) + "）" +
+    " · 下 " + esc(c.lower.tri.sym) + " " + esc(c.lower.tri.name) + "（" + esc(c.lower.tri.nat) + "）<br>" +
+    esc(c.move.posName) + "爻动 → 变 " + esc(c.bian.name) + "（第 " + c.bian.order + " 卦）";
+  $("#gSlogan").textContent = guaSlogan(c);
+  const g = $("#dvGua");
+  if(g) g.classList.add("show");
+}
+
+
+
+function renderResult(hit, cul, f, plan){
+  const el = $("#resBody");
+  const tier = hit ? tierOf(hit.g) : TIER.common;
+  const en   = hit ? (hit.g.en || tier.en) : "NO MATCH";
+  const cn   = hit ? hit.g.title : "这份报告里没有我认识的问题特征";
+  const desc = hit ? hit.g.txt : "";
+  const steps = plan.length ? plan : ["没有可生成的修复步骤"];
+
+  // 错误来源：优先元凶，其次报告本身
+  const evLine = findEvidenceLine(lastReport, cul);
+
+  el.innerHTML = `
+    <div class="res-head">
+      <div class="bad">技术诊断 · TECHNICAL DIAGNOSIS</div>
+      <span class="badge ${tier.cls}">
+        <b>${tier.name}</b><span>${tier.en}</span><i>${esc(en)}</i>
+      </span>
+      <h2>${esc(cn)}</h2>
+    </div>
+
+    ${desc?`<div class="sec"><h3>说 明 · DETAIL</h3><p>${desc}</p></div>`:''}
+
+    ${cul?`<div class="sec"><h3>错 误 来 源 · SOURCE</h3>
+      <div class="src-card">
+        <div class="mod">${esc(cul.name || cul.id)}${cul.name&&cul.id?`<small>${esc(cul.id)}</small>`:''}</div>
+        ${cul.jar?`<div class="fp">文件：${esc(cul.jar)}</div>`:''}
+        ${cul.file?`<div class="fp">位置：${esc(cul.file)}</div>`:''}
+        ${cul.mismatch===true?`<div class="ver-miss">版本不匹配：这个 jar 标称给 ${esc(cul.jarVer||"?")}，你的游戏是 ${esc(cul.gameVer||"?")}。换对应版本的 jar。</div>`:''}
+        <div class="btnrow">
+          ${evLine.n?`<button class="mini pri" id="btnJump">打开错误位置 · LINE ${evLine.n}</button>`:''}
+          ${cul.file?`<button class="mini" id="btnOpenJar">在文件夹中显示</button>`:''}
+          <button class="mini" id="btnOpenRep">用默认程序打开报告</button>
+        </div>
+      </div>
+      ${evLine.n?`<div class="sec" style="margin-top:14px"><h3>错 误 位 置 · SOURCE CONTEXT</h3>
+        <div class="evid">报告第 ${evLine.n} 行。点上方「打开错误位置」，原文片段会加载到窗口底部日志区并高亮该行。</div></div>`:''}
+    </div>`:""}
+
+    <div class="sec"><h3>修 复 方 案 · FIX PLAN</h3>
+      <ol class="fix">${steps.map(s=>"<li>"+esc(s)+"</li>").join("")}</ol>
+    </div>
+
+    ${cul&&cul.ev?`<div class="sec"><h3>判 定 依 据 · EVIDENCE</h3>
+      <div class="evid">${esc(cul.ev)}</div></div>`:''}
+
+    <div class="sec"><h3>数 据 来 源 · SOURCES</h3>
+      <div class="evid">crash-report：${esc(f.instance||f.file||"拖入文件")}
+${SHOT?("崩溃截图：" + esc(SHOT.name) + "（辅助，未参与判定）"):"崩溃截图：未上传（不影响分析）"}</div>
+    </div>
+
+    <button class="again" id="btnAgain">返 回 · BACK</button>`;
+
+  // 打开错误位置 → 拉代码片段并高亮那一行
+  const bj = $("#btnJump");
+  if(bj) bj.onclick = async () => {
+    const box = $("#codeBox");
+    box.textContent = "正在载入报告片段…";
+    $("#dockTag").textContent = "LOADING";
+    const sn = await window.guaguo.snippet({ path:f.path, line:evLine.n, before:7, after:7 });
+    if(!sn.ok){
+      box.innerHTML = '<div class="empty">读取失败：' + esc(sn.error||"未知错误") + "</div>";
+      $("#dockTag").textContent = "ERROR"; return;
+    }
+    box.innerHTML = sn.rows.map((t,i)=>{
+      const no = sn.from + i, hit = no === sn.line;
+      return `<div class="ln ${hit?'hit':''}"><span class="no">${no}</span><span class="tx">${esc(t)}</span></div>`;
+    }).join("");
+    box.scrollTop = Math.max(0, (evLine.n - sn.from - 2) * 18);
+    $("#dockTag").textContent = "LINE " + evLine.n;
+  };
+  const bo = $("#btnOpenJar"); if(bo) bo.onclick = () => window.guaguo.reveal(cul.file);
+  const br = $("#btnOpenRep"); if(br) br.onclick = () => window.guaguo.openPath(f.path);
+  /* 「返回」只把诊断过程栏收回待机，保留已生成的报告供查阅 */
+  $("#btnAgain").onclick = () => { resetScan(); toast("已回到待机，报告保留在右侧"); };
+
+  el.hidden = false;
+  $("#resIdle").hidden = true;
+  $("#hStage").textContent = "已完成";
+  /* 诊断过程收成一条，把左栏空间让给结果；点标题可再展开 */
+  $("#scan").classList.remove("running");
+  $("#scan").classList.add("done");
+  const more = $("#foldMore");
+  if(more) more.textContent = "5 阶段 · " + document.querySelectorAll("#dlog li").length +
+                              " 条记录 · 点此展开";
+  /* 诊断过程收成一条后，把左栏滚到「技术诊断」标题处——
+     滚到底会让人以为没出错（先看到的是证据和数据来源）。 */
+  const body = document.querySelector(".col-tech .colbody");
+  const res  = document.getElementById("result");
+  if(body && res){
+    const top = res.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    body.scrollTop = Math.max(0, top - 6);
+  }
+  $("#dockTag").textContent = evLine.n ? ("LINE " + evLine.n + " 待载入") : "NO LINE";
+  el.scrollTop = 0;
+
+  // 验证用：?jump=1 时自动点一次"打开错误位置"，把原文加载进底部日志坞
+  if(/[?&]jump=1/.test(location.search) && bj) setTimeout(() => bj.click(), 500);
+}
+
+/* 在报告原文里找证据所在行号 */
+function findEvidenceLine(text, cul){
+  if(!text || !cul) return { n:0 };
+  const keys = [];
+  if(cul.ev) keys.push(cul.ev.slice(0,60));
+  if(cul.id) keys.push(cul.id);
+  const lines = text.split(/\r?\n/);
+  for(const k of keys){
+    if(!k || k.length < 6) continue;
+    for(let i=0;i<lines.length;i++){
+      if(lines[i].toLowerCase().includes(k.toLowerCase().slice(0,40))) return { n:i+1 };
+    }
+  }
+  // 退一步：找 Description 行
+  for(let i=0;i<Math.min(lines.length,80);i++){
+    if(/^Description:/.test(lines[i])) return { n:i+1 };
+  }
+  return { n:0 };
+}
+
+/* ═══════════════ 诊断内核（沿用 28 卦关键词匹配） ═══════════════ */
+function diagnose(text){
+  const low = (text||"").toLowerCase();
+  if(low.length < 8) return null;
+  const hits = [];
+  for(const g of GUA){
+    const m = g.kw.filter(k => low.includes(k.toLowerCase()));
+    if(m.length) hits.push({ g, m });
+  }
+  if(!hits.length) return null;
+  hits.sort((a,b) => b.m.length - a.m.length);
+  return hits[0];
+}
+
+/* 点名模块：只认三种硬证据，宁可点不出也不乱点名 */
+const NOT_A_MOD = /^(minecraft|forge|neoforge|fabricloader|fabric|fabric[-_]?api|java|mixin|modlauncher|securejarhandler|fmlloader|bootstrap)$/i;
+function findCulprit(text){
+  if(!text) return null;
+  const t = String(text);
+  let m, hit = null;
+
+  m = t.match(/Mixin\s*\[\s*([A-Za-z0-9_.\-]{2,})\.mixins\.json[\s\S]{0,200}?FAILED/i);
+  if(m && !NOT_A_MOD.test(m[1])) hit = { id:m[1], ev:m[0].trim().slice(0,150) };
+
+  if(!hit){
+    m = t.match(/Suspected Mods[^\n]*\n([\s\S]{0,400}?)(?:\n\s*\n|$)/i);
+    if(m){
+      const ids = [...m[1].matchAll(/^\s*([A-Za-z0-9_.\-]{2,})\s*\(/gm)]
+                    .map(x=>x[1]).filter(x=>!NOT_A_MOD.test(x));
+      if(ids.length) hit = { id:ids[0], ev:m[0].trim().replace(/\s*\n\s*/g,' | ').slice(0,150) };
+    }
+  }
+  if(!hit){
+    m = t.match(/\bfrom mod\s+([A-Za-z0-9_.\-]{2,})/i) || t.match(/Mod\s*ID:\s*'?([A-Za-z0-9_.\-]{2,})'?/i);
+    if(m && !NOT_A_MOD.test(m[1])) hit = { id:m[1], ev:m[0].trim().slice(0,150) };
+  }
+  if(!hit) return null;
+
+  const idRe = hit.id.replace(/\./g, '\\.');
+  const row = t.match(new RegExp('\\[([^\\]]{1,60})\\]\\s*([^\\n|]{1,90})\\|[^\\n]{0,140}?\\|\\s*' + idRe + '\\s*\\|', 'i'));
+  if(row){ hit.name = row[1].trim(); hit.jar = row[2].trim(); }
+  const gv = (t.match(/Minecraft Version:?\s*([0-9][0-9A-Za-z.\-_]*)/i) || [])[1] || null;
+  if(gv) hit.gameVer = gv;
+  if(hit.jar){
+    const jv = ((hit.jar.match(/-([0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?:forge|fabric|neoforge|quilt)(?:\.jar)?/i)
+             || hit.jar.match(/\+?mc([0-9]+\.[0-9]+(?:\.[0-9]+)?)/i)) || [])[1];
+    if(jv){ hit.jarVer = jv; hit.mismatch = gv ? (jv !== gv) : null; }
+  }
+  return hit;
+}
+
+/* ═══════════════ 音效（沿用竹签碰撞，保留手感） ═══════════════ */
+let _ac = null; const _noiseCache = new WeakMap();
+function ac(){ if(!_ac){ const A = window.AudioContext || window.webkitAudioContext; if(!A) return null; _ac = new A(); }
+  if(_ac.state === 'suspended') _ac.resume(); return _ac; }
+function noiseBuf(c){
+  let b = _noiseCache.get(c);
+  if(!b){ const n = Math.floor(c.sampleRate);
+    b = c.createBuffer(1, n, c.sampleRate); const d = b.getChannelData(0);
+    for(let i=0;i<n;i++) d[i] = Math.random()*2 - 1; _noiseCache.set(c, b); }
+  return b;
+}
+function clack(c,t,{freq,dur,gain,q}){
+  const src=c.createBufferSource(); src.buffer=noiseBuf(c); src.loop=true;
+  const bp=c.createBiquadFilter(); bp.type='bandpass';
+  bp.frequency.setValueAtTime(freq,t); bp.Q.value=q;
+  const g=c.createGain();
+  g.gain.setValueAtTime(.0001,t);
+  g.gain.exponentialRampToValueAtTime(gain,t+.0012);
+  g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  src.connect(bp); bp.connect(g); g.connect(c.destination);
+  src.start(t); src.stop(t+dur+.02);
+}
+function uiTick(){ try{          // 诊断过程的"方块扫描"提示音：干脆的短促咔哒
+  const c = ac(); if(!c) return;
+  const t = c.currentTime;
+  clack(c, t,      {freq:2200, dur:.012, gain:.30, q:7});
+  clack(c, t+.005, {freq:1750, dur:.016, gain:.20, q:6});
+}catch(e){} }
+
+/* ═══════════════ 交互绑定 ═══════════════ */
+$("#btnGo").onclick = analyzeFlow;
+/* 跳过推演：立刻演完，浮层马上收 */
+$("#dvSkip").onclick = () => { dvSkipFlag = true; toast("已跳过推演"); };
+$("#btnRescan").onclick = async () => { await refresh(); toast(REPORTS.length ? "已重新扫描" : "仍未找到崩溃记录"); };
+$("#btnAdd").onclick = async () => { const r = await window.guaguo.pickRoot();
+  if(r.ok){ toast("已添加游戏目录"); await refresh(); } };
+
+init();
