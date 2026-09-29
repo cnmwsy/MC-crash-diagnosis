@@ -124,6 +124,9 @@ body::after{
   margin-left:auto;font-size:9px;letter-spacing:.12em;color:var(--txt-faint);
   border:1px solid var(--line);padding:2px 6px;border-radius:2px;
 }
+/* 扫完了、确实没有崩溃 —— 这是"没问题"，不是"没跑起来" */
+.colhd .tag.ok{ color:#5ad07a; border-color:rgba(90,208,122,.4); background:rgba(90,208,122,.08); }
+.colhd .tag.bad{ color:#ff9e3d; border-color:rgba(255,158,61,.4); background:rgba(255,158,61,.08); }
 .colbody{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:12px}
 .colbody::-webkit-scrollbar{width:8px;height:8px}
 .colbody::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
@@ -1495,6 +1498,215 @@ body::after{
   animation:breathe 1.6s ease-in-out infinite;
 }
 
+
+/* ===== 0.9.4 布局反转（追加在最外层，优先级最高） ===== */
+/* ═══════════════════════════════════════════════════════════════
+   0.9.4 布局反转：算卦先生当主角
+   ---------------------------------------------------------------
+   左 65% = 算卦先生（主视觉）   右 35% = 技术诊断（精简）
+   产品核心是"MC 里的算卦先生"，不是黑金诊断面板——
+   打开软件第一眼必须是人，不是表格。
+   ═══════════════════════════════════════════════════════════════ */
+
+.work{
+  grid-template-columns: minmax(0,1fr) 356px;   /* ≈ 65% / 35% */
+  gap:12px;
+}
+
+/* ══════════ 左侧：先生主视觉 ══════════ */
+.col-hero{ border-color:var(--wood-d); border-top-color:var(--wood-l); }
+.col-hero .colhd{
+  background:linear-gradient(180deg,#4a3520,#2a1f14);
+  border-bottom:2px solid #241a0f;
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.14), 0 2px 0 rgba(0,0,0,.6);
+}
+.col-hero .colhd .ix{ border-color:var(--wood-d); border-top-color:var(--wood-l); }
+/* 栏头用深木色，和右栏黑金拉开——第一眼就知道主次 */
+.col-hero{ background:#2a1f14;
+  background-image:
+    radial-gradient(circle at 26% 28%, rgba(255,220,160,.05) 0 1px, transparent 1px),
+    radial-gradient(circle at 70% 66%, rgba(0,0,0,.34) 0 2px, transparent 2px),
+    linear-gradient(180deg, #33251580 0%, #241a0f88 100%);
+  background-size:8px 8px, 12px 12px, 100% 100%;
+}
+
+/* 立绘顶端是宽檐帽。dv-scene 是 overflow:hidden 的定位容器，
+   padding 对 absolute 子元素无效，所以用「容器留白 + 图本身不贴顶」两手做：
+   ① 场景顶部 46px 压暗当天花板；② 先生整体下移，保证帽子在容器内。 */
+.col-hero .dv-scene{
+  background:
+    radial-gradient(circle at 26% 28%, rgba(255,220,160,.05) 0 1px, transparent 1px),
+    radial-gradient(circle at 70% 66%, rgba(0,0,0,.34) 0 2px, transparent 2px),
+    linear-gradient(180deg, #120c06 0px, #1d1509 44px, #2b2013 78px, var(--wood-d) 100%);
+  background-size:8px 8px, 12px 12px, 100% 100%;
+}
+/* 用一个半透明顶带遮住帽檐与边界的接缝，同时给出"这是天花板"的暗示 */
+.dv-scene::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:46px;z-index:2;
+  background:linear-gradient(180deg, rgba(10,7,4,.92), rgba(10,7,4,0));
+  pointer-events:none;
+}
+.dv-figure{ bottom:64px; z-index:1; }
+.dv-lookat{ bottom:98px; z-index:3; }
+.col-hero .desk{ bottom:0; z-index:1; }
+.dv-stage{ flex:1;min-height:0;display:flex;flex-direction:column; }
+.col-hero .dv-scene{ height:auto;flex:1 1 auto;min-height:300px; }
+
+/* 先生：放大但整体下移，给头顶留出空间（立绘顶端有帽子，之前被裁过） */
+.dv-figure{
+  position:absolute;left:0;right:0;bottom:70px;margin-left:0;width:auto;
+  display:flex;justify-content:center;transform:translateX(-92px);
+}
+.dv-figure img{
+  width:158px;display:block;image-rendering:pixelated;
+  filter:drop-shadow(0 12px 24px rgba(0,0,0,.85));
+  animation:breathe 3.4s ease-in-out infinite;
+}
+
+/* 桌面跟着抬高 */
+.col-hero .desk{ height:96px; }
+.col-hero .book{ bottom:88px;width:116px;height:38px;right:24px; }
+.col-hero .book::after{ height:14px; }
+.col-hero .book .bmark{ top:24px;width:34px;margin-left:-17px; }
+
+/* 观察框：桌面右侧，尺寸随场景放大 */
+.dv-lookat{ right:26px;bottom:98px;width:250px; }
+.dv-lookat .shot{ min-height:124px; }
+.lk-frame img{ max-height:136px; }
+
+/* 桌面跟着放大 */
+.col-hero .desk{ height:84px; }
+.col-hero .book{ bottom:78px;width:104px;height:34px;right:26px; }
+.col-hero .book::after{ height:13px; }
+.col-hero .book .bmark{ top:22px;width:30px;margin-left:-15px; }
+
+/* 先生正在观察的截图：嵌在场景右侧，像桌上摊开的一张图 */
+.dv-lookat{
+  position:absolute;right:22px;bottom:86px;width:216px;z-index:3;
+}
+.dv-lookat .shot{
+  border:2px solid #2b1d10;border-top-color:var(--wood-l);
+  background:
+    radial-gradient(circle at 30% 26%, rgba(255,225,180,.05) 0 1px, transparent 1px),
+    linear-gradient(180deg,#241a0f,#14100a);
+  background-size:8px 8px, 100% 100%;
+  box-shadow:0 5px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,220,160,.12);
+  padding:9px 10px;text-align:center;cursor:pointer;border-radius:0;
+  min-height:104px;display:flex;align-items:center;justify-content:center;
+}
+.dv-lookat .shot:hover{ border-color:var(--gold-dim); }
+.lk-frame{ display:none; position:relative; }
+.lk-frame img{ max-width:100%;max-height:118px;object-fit:contain;display:block; }
+.lk-tag{
+  position:absolute;left:0;bottom:0;
+  font-family:var(--mono);font-size:9px;letter-spacing:.14em;color:#1a1209;
+  background:var(--gold);padding:2px 6px;
+}
+/* 没截图时显示引导 */
+.lk-idle{ display:flex;flex-direction:column;align-items:center;gap:4px;color:#8b7a5e; }
+.lk-cam{ font-size:19px;opacity:.55; }
+.lk-idle b{ font-size:12.5px;font-weight:400;color:var(--gold-dim); }
+.lk-idle i{ font-size:10px;font-style:normal;color:#6f6250; }
+/* 有截图时切换 */
+.dv-lookat.has .lk-frame{ display:block; }
+.dv-lookat.has .lk-idle{ display:none; }
+.dv-lookat .sh-meta{ display:none; }
+.dv-lookat.has .sh-meta{
+  display:flex;align-items:center;gap:8px;margin-top:7px;
+  font-family:var(--mono);font-size:9.5px;color:#8b7a5e;
+}
+.dv-lookat .sh-meta span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left; }
+.dv-lookat .sh-meta button{
+  font-family:var(--mono);font-size:9.5px;color:#8b7a5e;background:transparent;
+  border:1px solid #2b1d10;border-top-color:var(--wood-d);padding:2px 7px;cursor:pointer;
+}
+.dv-lookat .sh-meta button:hover{ color:var(--gold-lt); }
+
+/* 对话框：压到刚够推演算式，其余全给场景 */
+.col-hero .dv-panel{ padding:11px 15px; flex:0 0 auto; max-height:38%; overflow-y:auto; }
+.col-hero .dv-line{ font-size:14px;line-height:1.95; }
+.col-hero .dv-step{ font-size:11.5px; }
+.col-hero .dv-lines .bar{ width:110px;height:7px; }
+
+/* 开始分析按钮搬进先生栏底 */
+.dv-actions{ gap:10px; align-items:center; }
+.dv-actions .go{
+  flex:1;width:auto;padding:10px 14px;margin:0;
+}
+.dv-actions .go .big{ font-size:14px; }
+.dv-actions .dv-note{
+  flex:none;max-width:190px;font-size:9px;line-height:1.5;text-align:right;
+}
+@media (max-width:1180px){ .dv-actions .dv-note{ display:none; } }
+
+/* 折叠条排版：标题不能被"点此展开"挤成两行 */
+.blk-fold .fold-hd{
+  display:none;align-items:center;gap:8px;padding:8px 11px;cursor:pointer;
+  font-family:var(--mono);font-size:11px;color:var(--gold-dim);letter-spacing:.08em;
+  white-space:nowrap;
+}
+.blk-fold .fold-hd > span:first-of-type{ flex:none; }
+.blk-fold .fold-hd .more{ margin-left:auto;color:var(--txt-faint);font-size:9.5px; flex:none; }
+.col-mini .blk-fold .fold-hd{ font-size:10px; gap:6px; }
+.col-mini .blk-fold .fold-hd .more{ font-size:9px; }
+.col-mini .blk-fold .fold-hd .more::before{ content:""; }
+.col-mini .blk-fold .fold-hd .more{ font-size:0; }
+.col-mini .blk-fold .fold-hd .more::after{ content:"展开"; font-size:9px; }
+
+/* ══════════ 右侧：技术诊断精简 ══════════ */
+.col-mini .colbody{ padding:11px 13px 14px; }
+.col-mini .blk{ margin-bottom:13px; }
+.col-mini .foot{ margin-top:9px; }
+.col-mini .res-head h2{ font-size:15px;line-height:1.55; }
+.col-mini .sec p{ font-size:12px;line-height:1.8; }
+
+/* 右栏结果：紧凑卡片 */
+.mini-card{
+  background:linear-gradient(180deg,#222227,#161619);
+  border:1px solid var(--line);border-left:3px solid var(--gold-dim);
+  padding:11px 12px;margin-bottom:11px;
+}
+.mini-row{display:flex;gap:9px;align-items:flex-start;padding:6px 0;border-bottom:1px solid rgba(42,48,56,.55);}
+.mini-row:last-child{border-bottom:0}
+.mini-row .k{
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--gold-dim);
+  flex:none;width:66px;padding-top:2px;
+}
+.mini-row .v{flex:1;min-width:0;font-size:12px;line-height:1.7;color:var(--txt);
+  word-break:break-all;font-family:var(--mono);}
+.mini-row .v.cn{font-family:var(--sans);font-size:12.5px;color:var(--txt);line-height:1.6;}
+.mini-row .v.warn{color:#ffc890;}
+.mini-row .v.mono-sm{font-size:10.5px;color:var(--txt-dim);line-height:1.65;}
+/* 修复方案折叠 */
+.mini-fix{
+  border:1px solid var(--line);border-radius:2px;margin-top:4px;overflow:hidden;
+  background:rgba(0,0,0,.25);
+}
+.mini-fix .fx-hd{
+  display:flex;align-items:center;gap:8px;padding:9px 11px;cursor:pointer;
+  font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;color:var(--gold-dim);
+}
+.mini-fix .fx-hd:hover{ color:var(--gold-lt); }
+.mini-fix .fx-hd .more{ margin-left:auto;font-size:9.5px;color:var(--txt-faint); }
+.mini-fix .fx-body{ display:none; padding:0 11px 10px; }
+.mini-fix.open .fx-body{ display:block; }
+.mini-fix.open .fx-hd .more::before{ content:"收起 ▴"; }
+.mini-fix:not(.open) .fx-hd .more::before{ content:"展开 ▾"; }
+
+/* ══════════ 底部日志坞：默认折叠 ══════════ */
+.dock-fold{ height:38px; }
+.dock-fold .dockbody{ display:none; }
+.dock-fold .dockhd{ border-bottom:0;height:100%; }
+.dock-fold .dock-toggle{
+  margin-left:auto;font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;color:var(--txt-faint);
+}
+.dock-fold.open{ height:230px; }
+.dock-fold.open .dockbody{ display:block; }
+.dock-fold.open .dockhd{ border-bottom:2px solid var(--mc-brick-dd); height:auto; }
+.dock-fold.open .dockhd .dock-toggle{ margin-left:auto; }
+.dock-fold.open .dockhd .tag{ margin-left:10px; }
+.dock-fold:not(.open) .dockhd .tag{ margin-left:auto; }
+
 </style>
 </head>
 <body>
@@ -1518,39 +1730,79 @@ body::after{
   <!-- ════════ 主体：左技术界面 / 右算卦先生窗口 ════════ -->
   <div class="work">
 
-    <!-- ──── 左：诊断工具（黑金，三个区块纵向滚动） ──── -->
-    <section class="col col-tech" id="home">
-      <div class="colhd"><span class="ix">01</span>诊断工具 · DIAGNOSTICS<span class="tag" id="srcTag">SCAN</span></div>
-      <div class="colbody">
-
-        <!-- 输入源 -->
-        <div class="blk">
-          <div class="sec-h">崩 溃 截 图 · SCREENSHOT</div>
-          <div class="shot" id="shotBox">
-            <input type="file" id="shotFile" accept="image/*" style="display:none">
-            <div class="shot-idle">
-              <div class="cam">📷</div>
-              <div class="s1">放入崩溃截图</div>
-              <div class="s2">拖入你的错误画面 · 或点击选择</div>
-            </div>
-            <div class="shot-has">
-              <img id="shotImg" alt="崩溃截图">
-              <div class="sh-meta">
-                <span id="shotName"></span>
-                <button id="shotClear">移除 REMOVE</button>
+    <!-- ════ 左 65%：算卦先生主视觉 ════ -->
+    <section class="col col-dv col-hero" id="dvWin">
+      <div class="colhd"><span class="ix">01</span>算 卦 先 生 · DIVINER<span class="tag" id="dvTag">IDLE</span></div>
+      <div class="dv-stage">
+        <div class="dv-scene">
+          <div class="torch t1"></div>
+          <div class="torch t2"></div>
+          <div class="desk">
+            <div class="book"><span class="bmark"></span></div>
+          </div>
+          <!-- 先生：左侧偏中 -->
+          <div class="dv-figure" id="dvChar">
+            <img src="assets/char.png" alt="算卦先生">
+          </div>
+          <!-- 先生正在"观察"的截图 -->
+          <div class="dv-lookat" id="dvLookat">
+            <div class="shot" id="shotBox">
+              <div class="lk-frame">
+                <img id="shotImg" alt="崩溃截图">
+                <span class="lk-tag">正在观察</span>
+              </div>
+              <div class="lk-idle" id="lkIdle">
+                <span class="lk-cam">📷</span>
+                <b>把崩溃截图拖到这里</b>
+                <i>或点击选择 · 不传也能诊断</i>
               </div>
             </div>
+            <div class="sh-meta" id="shMeta">
+              <span id="shotName"></span>
+              <button id="shotClear">移除 REMOVE</button>
+            </div>
           </div>
-          <div class="note">截图仅为<em>辅助输入</em>；不上传也会自动读取 crash-report、latest.log 和 Mod 列表完成诊断。</div>
+          <div class="dv-floor"></div>
         </div>
+        <div class="dv-panel">
+          <div id="dvLines"></div>
+          <div class="dv-math" id="dvMath"></div>
+          <div class="dv-gua" id="dvGua">
+            <div class="g-top">
+              <span class="g-name" id="gName">—</span>
+              <span class="g-ord" id="gOrd"></span>
+            </div>
+            <div class="g-sub" id="gSub"></div>
+            <div class="g-slogan" id="gSlogan"></div>
+            <div class="g-warn">卦象随机生成，仅供理解与观看推演过程，<b>不是诊断结论</b>；请以右侧「技术诊断」为准。</div>
+          </div>
+        </div>
+      </div>
+      <div class="dv-actions">
+        <button class="go" id="btnGo" disabled>
+          <span class="big">开 始 分 析</span>
+          <span class="en">ANALYZE CRASH REPORT</span>
+        </button>
+        <button class="mini" id="dvSkip">跳过推演 · SKIP</button>
+        <span class="dv-note">卦象随机生成，仅供理解；结论以右侧技术诊断为准</span>
+      </div>
+      <input type="file" id="shotFile" accept="image/*" style="display:none">
+    </section>
 
-        <!-- 数据源 -->
-        <div class="blk blk-src">
+    <!-- ════ 右 35%：技术诊断（精简） ════ -->
+    <section class="col col-tech col-mini" id="home">
+      <div class="colhd"><span class="ix">02</span>技术诊断 · DIAGNOSIS<span class="tag" id="srcTag">SCAN</span></div>
+      <div class="colbody">
+
+        <div class="blk">
           <div class="sec-h">数 据 来 源 · SOURCES</div>
           <ul class="srcs" id="srcs"></ul>
+          <div class="foot" id="homeFoot">
+            <button id="btnRescan">重新扫描</button>
+            <button id="btnAdd">没找到崩溃记录？指定游戏目录</button>
+          </div>
         </div>
 
-        <!-- 诊断过程（黑金，无红石） -->
         <div class="blk blk-fold" id="scan">
           <div class="fold-hd" id="foldHd">
             <span class="mk2">✔</span>
@@ -1568,72 +1820,28 @@ body::after{
           </div>
         </div>
 
-        <!-- 技术诊断结果 -->
         <div class="blk" id="result">
-          <div class="sec-h">技 术 诊 断 · TECHNICAL DIAGNOSIS</div>
+          <div class="sec-h">诊 断 结 果 · RESULT</div>
           <div class="ph-box" id="resIdle">
             <div class="ic">▣</div>
             <div class="t">尚无诊断结果</div>
-            <div class="s">NO REPORT<br>诊断完成后在此显示<br>错误等级 / 原因 / Mod / 修复</div>
+            <div class="s">NO REPORT<br>点左侧「开始分析」</div>
           </div>
           <div id="resBody" hidden></div>
         </div>
       </div>
-
-      <div class="blk blk-act">
-        <button class="go" id="btnGo" disabled>
-          <span class="big">开 始 分 析</span>
-          <span class="en">ANALYZE CRASH REPORT</span>
-        </button>
-        <div class="foot" id="homeFoot">
-          <button id="btnRescan">重新扫描</button>
-          <button id="btnAdd">没找到崩溃记录？点这里指定游戏目录</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ──── 右：算卦先生窗口（独立视觉世界） ──── -->
-    <section class="col col-dv" id="dvWin">
-      <div class="colhd"><span class="ix">02</span>算 卦 先 生 · DIVINER<span class="tag" id="dvTag">IDLE</span></div>
-      <div class="dv-scene">
-        <!-- 火把暖光 -->
-        <div class="torch t1"></div>
-        <div class="torch t2"></div>
-        <!-- 桌面与书 -->
-        <div class="desk">
-          <div class="book"><span class="bmark"></span></div>
-        </div>
-        <!-- 先生 -->
-        <div class="dv-figure" id="dvChar">
-          <img src="assets/char.png" alt="算卦先生">
-        </div>
-        <div class="dv-floor"></div>
-      </div>
-      <div class="dv-panel">
-        <div id="dvLines"></div>
-        <div class="dv-math" id="dvMath"></div>
-        <div class="dv-gua" id="dvGua">
-          <div class="g-top">
-            <span class="g-name" id="gName">—</span>
-            <span class="g-ord" id="gOrd"></span>
-          </div>
-          <div class="g-sub" id="gSub"></div>
-          <div class="g-slogan" id="gSlogan"></div>
-          <div class="g-warn">卦象随机生成，仅供理解与观看推演过程，<b>不是诊断结论</b>；也请以左侧「技术诊断」为准。</div>
-        </div>
-      </div>
-      <div class="dv-actions">
-        <button class="mini" id="dvSkip">跳过推演 · SKIP</button>
-        <span class="dv-note">卦象随机生成，仅供理解；结论以左侧技术诊断为准</span>
-      </div>
     </section>
   </div>
 
-  <!-- ════════ 底部：详细日志查看 ════════ -->
-  <section class="dock">
-    <div class="dockhd"><span class="ix">▤</span>详细日志 · VERBOSE LOG<span class="tag" id="dockTag">EMPTY</span></div>
+  <!-- ════════ 底部：详细日志（默认折叠） ════════ -->
+  <section class="dock dock-fold" id="dock">
+    <div class="dockhd" id="dockHd">
+      <span class="ix">▤</span>详细日志 · VERBOSE LOG
+      <span class="tag" id="dockTag">EMPTY</span>
+      <span class="dock-toggle">展开 ▾</span>
+    </div>
     <div class="dockbody code" id="codeBox">
-      <div class="empty">诊断完成后点「打开错误位置」，原文与高亮行会显示在这里</div>
+      <div class="empty">点「打开错误位置」，原文与高亮行会显示在这里</div>
     </div>
   </section>
 </div>

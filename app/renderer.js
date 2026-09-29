@@ -19,6 +19,7 @@ const esc = s => String(s).replace(/[<>&]/g, c => ({"<":"&lt;",">":"&gt;","&":"&
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let GUA = [], REPORTS = [], CURRENT = null, OVERRIDE = null, SHOT = null, tt;
+let SCAN_INFO = { scannedDirs:0, roots:[] };
 let lastReport = '', lastLog = '';
 
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("on");
@@ -71,6 +72,9 @@ function dvIdle(){
     '<div class="dv-line idle"><span class="cu">»</span>' +
     '<span class="tx">卦只是给你一个理解的角度——真正的原因，看左边。</span></div>';
 }
+
+/* 底部日志坞：默认折叠，点标题栏展开（用户要求不占主要空间） */
+$("#dockHd").onclick = () => $("#dock").classList.toggle("open");
 
 /* 诊断过程折叠 / 展开 */
 $("#foldHd").onclick = () => {
@@ -135,8 +139,12 @@ async function init(){
 }
 
 async function refresh(){
-  try{ const r = await window.guaguo.scan(); REPORTS = r.reports || []; }
+  let scanInfo = { scannedDirs:0, roots:[] };
+  try{ const r = await window.guaguo.scan();
+       REPORTS = r.reports || [];
+       scanInfo = { scannedDirs: r.scannedDirs || 0, roots: r.roots || [] }; }
   catch(e){ REPORTS = []; }
+  SCAN_INFO = scanInfo;
   if(REPORTS.length){
     CURRENT = REPORTS[0];
     $("#btnGo").disabled = false;
@@ -148,9 +156,26 @@ async function refresh(){
   const inst = CURRENT ? (CURRENT.instance || "") : (OVERRIDE ? OVERRIDE.instance : "");
   const tag = $("#hInst");
   if(tag) tag.textContent = inst ? ("实例 " + inst) : "实例 —";
+
+  /* 三态必须分开，否则用户分不清"扫不到目录"和"扫到了、但没崩溃"：
+       ① 一个游戏目录都没找到 → 引导去添加（这是要修的问题）
+       ② 找到了目录、扫完 0 份崩溃报告 → "没问题"（这是好消息，不是故障）
+       ③ 有报告 → READY                                                  */
   const st = $("#srcTag");
-  if(st){ st.textContent = (CURRENT || OVERRIDE) ? "READY" : "NO DATA";
-         st.classList.toggle("gold", !!(CURRENT || OVERRIDE)); }
+  if(st){
+    let txt = "NO DATA", cls = "";
+    if(CURRENT || OVERRIDE){ txt = "READY"; cls = "gold"; }
+    else if(scanInfo.scannedDirs > 0){ txt = "没问题"; cls = "ok"; }
+    else { txt = "未找到目录"; cls = "bad"; }
+    st.textContent = txt;
+    st.classList.remove("gold","ok","bad");
+    if(cls) st.classList.add(cls);
+  }
+  const hs = $("#hStage");
+  if(hs){
+    hs.textContent = (CURRENT || OVERRIDE) ? "已就绪"
+                   : (scanInfo.scannedDirs > 0 ? "没问题" : "待配置");
+  }
 }
 
 async function onNewCrash(){
@@ -166,10 +191,23 @@ async function renderSources(){
   const ul = $("#srcs");
   const rows = [];
 
+  // 0) 游戏目录 —— 扫不到目录是"什么都查不到"的头号原因，必须让用户看得见
+  const nDir = SCAN_INFO.scannedDirs || 0;
+  const nRep = REPORTS.length;
+  const hit = SCAN_INFO.roots.filter(r => r.count > 0);
+  rows.push({
+    ok: nDir > 0,
+    name: "游戏目录",
+    st: nDir === 0 ? "未找到 · 点下面添加"
+      : (nRep > 0 ? (nDir + " 个目录 / " + nRep + " 份报告")
+                  : (nDir + " 个目录 · 无崩溃记录")),
+  });
+
   // 1) crash-report
   const hasRep = !!(CURRENT || OVERRIDE);
   rows.push({ ok: hasRep, name:"crash-report.txt",
-               st: hasRep ? (OVERRIDE ? "拖入文件" : (CURRENT.instance||"已就绪")) : "未找到" });
+               st: hasRep ? (OVERRIDE ? "拖入文件" : (CURRENT.instance||"已就绪"))
+                          : (nDir > 0 ? "未发现 · 即没问题" : "未找到") });
 
   // 2) latest.log —— 现去问主进程
   let logInfo = { ok:false };
@@ -255,6 +293,8 @@ function takeShot(f){
     $("#shotImg").src = SHOT.dataUrl;
     $("#shotName").textContent = f.name + " · " + fmtSize(f.size);
     shotBox.classList.add("filled");
+    /* 观察框是新结构（有 .lk-frame / .lk-idle 两态），得单独挂 has */
+    const lk = $("#dvLookat"); if(lk) lk.classList.add("has");
     renderSources();
     toast("截图已附加（辅助信息，不参与判定）");
   };
@@ -262,6 +302,7 @@ function takeShot(f){
 }
 function clearShot(){
   SHOT = null; shotBox.classList.remove("filled"); $("#shotFile").value = "";
+  const lk = $("#dvLookat"); if(lk) lk.classList.remove("has");
   renderSources();
 }
 async function useTextReport(f){
@@ -806,46 +847,42 @@ function renderResult(hit, cul, f, plan){
   // 错误来源：优先元凶，其次报告本身
   const evLine = findEvidenceLine(lastReport, cul);
 
+  /* 右栏被压到 35%，只显示用户点名要的五项：
+       错误类型 / Mod 名称 / 文件路径 / 错误位置 / 打开位置按钮
+     修复方案降级成默认收起——不是砍掉，是不让它挤掉上面五项。
+     「说明 / 判定依据 / 数据来源」这类过程信息直接去掉，要看原始日志用底部日志坞。 */
+  const rows = [];
+  rows.push(`<div class="mini-row"><span class="k">错误类型</span>
+    <span class="v"><span class="badge ${tier.cls}"><b>${tier.name}</b><span>${tier.en}</span></span>
+    <span class="cn" style="display:block;margin-top:5px">${esc(cn)}</span></span></div>`);
+  rows.push(`<div class="mini-row"><span class="k">Mod 名称</span><span class="v cn">${
+    cul ? esc(cul.name || cul.id) + (cul.id && cul.name ? `<span style="color:var(--txt-faint);font-family:var(--mono);font-size:10.5px;display:block;margin-top:2px">${esc(cul.id)}</span>` : '')
+       : '未点名具体模块'}</span></div>`);
+  rows.push(`<div class="mini-row"><span class="k">文件路径</span><span class="v mono-sm">${
+    cul && cul.file ? esc(cul.file)
+    : (cul && cul.jar ? esc(cul.jar) + '（未在本机 mods 目录定位到）'
+                      : esc(f.instance || f.file || '拖入文件'))}</span></div>`);
+  rows.push(`<div class="mini-row"><span class="k">错误位置</span><span class="v mono-sm">${
+    evLine.n ? `报告第 ${evLine.n} 行` : '报告里没有可定位的特征行'}</span></div>`);
+  if(cul && cul.mismatch === true){
+    rows.push(`<div class="mini-row"><span class="k">版本</span><span class="v warn">这个 jar 标称 ${esc(cul.jarVer||"?")}，你的游戏是 ${esc(cul.gameVer||"?")}</span></div>`);
+  }
+  rows.push(`<div class="mini-row" style="border-bottom:0"><span class="k"></span><span class="btnrow" style="margin:2px 0 0">
+      ${evLine.n?`<button class="mini pri" id="btnJump">打开错误位置 · LINE ${evLine.n}</button>`:''}
+      ${cul&&cul.file?`<button class="mini" id="btnOpenJar">在文件夹中显示</button>`:''}
+      <button class="mini" id="btnOpenRep">打开报告</button>
+    </span></div>`);
+
   el.innerHTML = `
-    <div class="res-head">
-      <div class="bad">技术诊断 · TECHNICAL DIAGNOSIS</div>
-      <span class="badge ${tier.cls}">
-        <b>${tier.name}</b><span>${tier.en}</span><i>${esc(en)}</i>
-      </span>
-      <h2>${esc(cn)}</h2>
+    <div class="mini-card">${rows.join("")}</div>
+    <div class="mini-fix" id="fxBox">
+      <div class="fx-hd" id="fxHd">修复建议 · FIX PLAN<span class="more"></span></div>
+      <div class="fx-body"><ol class="fix">${steps.map(s=>"<li>"+esc(s)+"</li>").join("")}</ol></div>
     </div>
-
-    ${desc?`<div class="sec"><h3>说 明 · DETAIL</h3><p>${desc}</p></div>`:''}
-
-    ${cul?`<div class="sec"><h3>错 误 来 源 · SOURCE</h3>
-      <div class="src-card">
-        <div class="mod">${esc(cul.name || cul.id)}${cul.name&&cul.id?`<small>${esc(cul.id)}</small>`:''}</div>
-        ${cul.jar?`<div class="fp">文件：${esc(cul.jar)}</div>`:''}
-        ${cul.file?`<div class="fp">位置：${esc(cul.file)}</div>`:''}
-        ${cul.mismatch===true?`<div class="ver-miss">版本不匹配：这个 jar 标称给 ${esc(cul.jarVer||"?")}，你的游戏是 ${esc(cul.gameVer||"?")}。换对应版本的 jar。</div>`:''}
-        <div class="btnrow">
-          ${evLine.n?`<button class="mini pri" id="btnJump">打开错误位置 · LINE ${evLine.n}</button>`:''}
-          ${cul.file?`<button class="mini" id="btnOpenJar">在文件夹中显示</button>`:''}
-          <button class="mini" id="btnOpenRep">用默认程序打开报告</button>
-        </div>
-      </div>
-      ${evLine.n?`<div class="sec" style="margin-top:14px"><h3>错 误 位 置 · SOURCE CONTEXT</h3>
-        <div class="evid">报告第 ${evLine.n} 行。点上方「打开错误位置」，原文片段会加载到窗口底部日志区并高亮该行。</div></div>`:''}
-    </div>`:""}
-
-    <div class="sec"><h3>修 复 方 案 · FIX PLAN</h3>
-      <ol class="fix">${steps.map(s=>"<li>"+esc(s)+"</li>").join("")}</ol>
-    </div>
-
-    ${cul&&cul.ev?`<div class="sec"><h3>判 定 依 据 · EVIDENCE</h3>
-      <div class="evid">${esc(cul.ev)}</div></div>`:''}
-
-    <div class="sec"><h3>数 据 来 源 · SOURCES</h3>
-      <div class="evid">crash-report：${esc(f.instance||f.file||"拖入文件")}
-${SHOT?("崩溃截图：" + esc(SHOT.name) + "（辅助，未参与判定）"):"崩溃截图：未上传（不影响分析）"}</div>
-    </div>
-
     <button class="again" id="btnAgain">返 回 · BACK</button>`;
+
+  const fx = $("#fxHd");
+  if(fx) fx.onclick = () => $("#fxBox").classList.toggle("open");
 
   // 打开错误位置 → 拉代码片段并高亮那一行
   const bj = $("#btnJump");
