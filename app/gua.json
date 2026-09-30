@@ -89,7 +89,12 @@
     ],
     "bz": "zhen",
     "sev": "conflict",
-    "en": "INDEX ERROR"
+    "en": "INDEX ERROR",
+    "exclude": [
+      "Error parsing recipe",
+      "[STDERR/]",
+      "STDERR"
+    ]
   },
   {
     "name": "断 链",
@@ -239,7 +244,8 @@
     "exclude": [
       "GL_DEBUG_SEVERITY_NOTIFICATION",
       "GL_DEBUG_SEVERITY_LOW",
-      "GlDebug/]: OpenGL debug message"
+      "GlDebug/]: OpenGL debug message",
+      "Creating GLProxy"
     ]
   },
   {
@@ -312,8 +318,7 @@
     "stars": "████",
     "po": "囊大而无物，徒增其重",
     "kw": [
-      "Maybe try a lower resolution resourcepack",
-      "resourcepack"
+      "Maybe try a lower resolution resourcepack"
     ],
     "title": "资源包太重",
     "txt": "材质包体积或分辨率超出显卡承受范围。游戏自己会提醒你降分辨率——这句提示本身就说明它认出这问题了。",
@@ -324,7 +329,10 @@
     ],
     "bz": "dui",
     "sev": "warning",
-    "en": "RESOURCE PACK"
+    "en": "RESOURCE PACK",
+    "exclude": [
+      "ResourcePackLoader/CORE"
+    ]
   },
   {
     "name": "渊 薮",
@@ -333,7 +341,6 @@
     "po": "书卷散失，学问不存",
     "kw": [
       "contained no existing paths",
-      "libraries\\net\\minecraft",
       "Couldn't find any version",
       "Failed to load libraries"
     ],
@@ -369,7 +376,11 @@
     ],
     "bz": "gen",
     "sev": "warning",
-    "en": "TIMEOUT"
+    "en": "TIMEOUT",
+    "exclude": [
+      "integrated_server_watchdog",
+      "fullstackwatchdog"
+    ]
   },
   {
     "name": "失 和",
@@ -394,7 +405,10 @@
     ],
     "bz": "zhen",
     "sev": "conflict",
-    "en": "VERSION CONFLICT"
+    "en": "VERSION CONFLICT",
+    "exclude": [
+      "Failed to load model"
+    ]
   },
   {
     "name": "焦 土",
@@ -416,7 +430,16 @@
     ],
     "bz": "li",
     "sev": "warning",
-    "en": "ASSET"
+    "en": "ASSET",
+    "exclude": [
+      "blockstate definition",
+      "ModelBakery/",
+      "ModelManager/",
+      "[mixin/]",
+      "WARN]",
+      "DEBUG]",
+      ":models/"
+    ]
   },
   {
     "name": "遥 断",
@@ -426,7 +449,6 @@
     "kw": [
       "Connection reset",
       "Internal Exception",
-      "disconnect",
       "Packet handling",
       "NetworkException",
       "Timed out"
@@ -440,7 +462,14 @@
     ],
     "bz": "xun",
     "sev": "warning",
-    "en": "CONNECTION"
+    "en": "CONNECTION",
+    "exclude": [
+      "io exception while checking",
+      "HttpConnectTimeoutException",
+      "HttpTimeoutException",
+      "Cannot read file from 'http",
+      "Failed to fetch contributors data from url"
+    ]
   },
   {
     "name": "尘 垢",
@@ -450,7 +479,6 @@
     "kw": [
       "Cannot join world",
       "world is in an invalid state",
-      "Chunk loading",
       "Cannot deserialize",
       "corrupted chunk"
     ],
@@ -543,7 +571,10 @@
       "先整个备份 config 文件夹——里面可能有你调好的参数"
     ],
     "sev": "info",
-    "en": "CONFIG CORRUPT"
+    "en": "CONFIG CORRUPT",
+    "exclude": [
+      "FileWatcher"
+    ]
   },
   {
     "name": "过 载",

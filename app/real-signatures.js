@@ -247,6 +247,176 @@ const FIXES = [
   },
 ];
 
+/* ============================================================
+   精度修补（第二轮）· 全部来自真实语料实测
+   ------------------------------------------------------------
+   触发：把 25 份真实日志喂进去，发现 24 条关键词在正常日志上误触发、
+   累计 1606 次。逐条看证据后分类：
+
+     真误判源 13 条 —— 加 exclude 或直接删词
+     疑似真阳性 10 条 —— **不动**（见下方 PRESERVE）
+
+   ⚠️ 重要前提：exclude 是挂在**卦**上的，不是挂在词上的。
+      所以只有在"该卦所有关键词都是噪音"或"噪音有共同上下文标记"时，
+      才能加卦级排除。否则必须删词 —— 否则为了压掉一条坏词，
+      会把同卦的好词一起打死。
+
+   每条都写了证据。改词前请先看 why，别凭印象。
+   ============================================================ */
+const PRECISION = [
+  /* ⚠️ 下面所有规则都按 `en` 匹配，并且**会应用到所有同名 en 的卦**。
+     原因：gua.json 里 en 并不唯一 —— `WORLD DATA` 有埋骨、尘垢两卦，
+     `MIXIN FAILURE` 之类将来也可能拆多条。早先按 en 只改第一个卦，
+     导致 `Chunk loading` 的删除规则**静悄悄没生效**（写了等于没写）。
+     需要精确到单卦时用 `guaName` 字段。 */
+  /* ── 1. 焦土 ASSET：939 次，占总量 58%，最严重 ──
+     4 个关键词（Failed/Unable to load model、Missing model、ModelLoader）
+     全部只出现在**资源重载阶段**的 WARN/DEBUG/ERROR 行里：
+       Exception loading blockstate definition: ... missing model for variant
+       [ModelBakery/]: Unable to load model: 'xxx' referencing missing ...
+       [ModelManager/]: Failed to load model xxx:models/custom/xxx.json
+       [mixin/]: Mixing MixinEntityModelLoader ... into ...
+     资源/模型加载失败在 MC 里**从不致命**（游戏会把它渲染成紫黑格子继续跑），
+     拿它当"错误类型"就是纯粹的噪音。
+     代价：焦土卦在实践中基本变成空卦。这是如实反映，不粉饰。 */
+  { gua: 'ASSET', exclude: [
+    'blockstate definition', 'ModelBakery/', 'ModelManager/', '[mixin/]',
+    'WARN]', 'DEBUG]',
+    /* 剩下这批长这样，没有 ModelManager 前缀、还是 ERROR 级：
+       [Worker-Main-2/ERROR]: Failed to load model bucket_of_frog:models/item/cold.json
+     特征是冒号后跟模型路径 :models/ 。 */
+    ':models/',
+  ], why: '资源/模型重载告警，游戏照常跑，实测 939+3 次误触发' },
+
+  /* ── 2. 空囊 RESOURCE PACK：178+155 = 333 次，占总量 21% ──
+     两批噪音：
+       [ResourcePackLoader/CORE]: Generating PackInfo named mod:xxx ...   (DEBUG 扫描进度)
+       [Render thread/INFO]: Reloading ResourceManager: vanilla, ..., fabric (aclodgrabber, ...)
+       resourcepackoverrides 8.0.3
+     `resourcepack` 这个 12 字符的词太短，会撞上模组 id 里的各种组合。
+     而同卦的 `Maybe try a lower resolution resourcepack` 才是真正的报错原文，
+     删掉短词不影响覆盖。 */
+  { gua: 'RESOURCE PACK', exclude: [
+    'ResourcePackLoader/CORE',
+  ], removeKw: ['resourcepack'],
+    why: 'resourcepack 12 字符太短，撞模组 id（resourcepackoverrides / Reloading ResourceManager 列表）；实测 333 次' },
+
+  /* ── 3. 遥断 CONNECTION：133 + 71 次 ──
+     `disconnect` 命中的是 Sodium 的着色器补丁提示：
+       to fix waving water disconnecting from other water blocks
+     —— 一模一样的行刷了 133 遍。**这是子串事故，不是判别力不足**：
+     删词是最干净的修法。删掉后同卦还有 Connection reset /
+     NetworkException / Internal Exception / Timed out 撑着。
+
+     `Timed out` 71 次里逐行看过，**约 59 次是模组在后台拉数据**：
+       java.net.http.HttpConnectTimeoutException: HTTP connect timed out   (16)
+       Caused by: java.net.ConnectException: HTTP connect timed out        (16)
+       Cannot read file from 'https://raw.githubusercontent.com/...'
+       Failed to fetch contributors data from url https://...
+       io exception while checking patreon/versions: Read timed out
+     剩下约 12 次是**真的**在连 MC 服务器：
+       io.netty.channel.AbstractChannel$AnnotatedConnectException:
+         Connection timed out: getsockopt: LAPTOP-.../26.240.183.73:25565
+     所以只排"明确是 HTTP 客户端"的那些，25565 那种原样保留 ——
+     宁可漏一次远端 HTTP 超时，也不能把真服务器掉线判没了。 */
+  { gua: 'CONNECTION', removeKw: ['disconnect'],
+    exclude: [
+      'io exception while checking',
+      'HttpConnectTimeoutException', 'HttpTimeoutException',
+      "Cannot read file from 'http", 'Failed to fetch contributors data from url',
+    ],
+    why: '子串事故 disconnect(133)；Timed out 里 59/71 是模组后台 HTTP 超时，保留 25565 服务器超时' },
+
+  /* ── 4. 渊薮 MISSING FILES：122 次 ──
+     `libraries\net\minecraft` 命中的是 Forge 模组发现的加载进度行：
+       [ModFileParser/LOADING]: Considering mod file candidate E:\...\libraries\net\minecraft...
+       [ModFileParser/LOADING]: Mod file E:\...\libraries\net\minecraftforge\fmlcore...
+     任何 Forge 实例启动都会刷几十条。同卦另外 3 个词
+     （contained no existing paths / Couldn't find any version / Failed to load libraries）
+     都很具体，删掉这条不影响覆盖。 */
+  { gua: 'MISSING FILES', removeKw: ['libraries\\net\\minecraft'],
+    why: 'Forge ModFileParser 加载进度行，任何 Forge 实例都刷，实测 122 次' },
+
+  /* ── 5. 失和 VERSION CONFLICT：23 次 ──
+     `Failed to load mod` 是 `Failed to load model` 的**子串** ——
+     100% 的命中都是资源加载，不是模组版本冲突。
+     改成删词会连 Forge 真实的 "Failed to load mod xxx" 一起丢掉，
+     所以用行级排除更精确：噪音行的特征是 "Failed to load model"。 */
+  { gua: 'VERSION CONFLICT', exclude: [
+    'Failed to load model',
+  ], why: 'Failed to load mod 是 Failed to load model 的子串，实测 23 次全是噪音' },
+
+  /* ── 6. 悬机 TIMEOUT：35 次 ──
+     裸 `Watchdog` 命中两种噪音：
+       Option 'mixin.feature.integrated_server_watchdog' overriden ...   (WARN 配置项)
+       Found valid mod file fullstackwatchdog-1.0.1+1.19.2-forge.jar   (DEBUG 模组名)
+     同卦的 ServerWatchdog / A single server tick took / running for over
+     保留不动。 */
+  { gua: 'TIMEOUT', exclude: [
+    'integrated_server_watchdog', 'fullstackwatchdog',
+  ], why: '命中 watchdog 配置项名和 watchdog 模组名，实测 35 次' },
+
+  /* ── 7. 越界 INDEX ERROR：57 次 ──
+     KubeJS 配方解析和 geckolib Molang 解析会打大量
+     IndexOutOfBoundsException 的 WARN/INFO，都是模组内部容错，游戏照常跑。
+     真正的数组越界崩溃会出现在 crash-report 的堆栈里，不长这样。 */
+  { gua: 'INDEX ERROR', exclude: [
+    'Error parsing recipe',
+    /* ⚠️ 坑：日志里是 `[STDERR]:`（冒号），不是 `[STDERR/]`（斜杠）。
+       两种都见过，所以只写 STDERR 三个字，两种形式都能覆盖。 */
+    'STDERR',
+  ], why: 'KubeJS/geckolib/音效 解析告警，游戏照常跑，实测 57+8 次' },
+
+  /* ── 8. 错杂 CONFIG CORRUPT：2 次 ──
+     `nightconfig` 命中的是配置文件**监视线程**的堆栈帧：
+       at com.electronwill.nightconfig.core.file.FileWatcher$WatcherThread.run
+     这只是"nightconfig 在跑"，不是"配置坏了"。同卦另两个词很具体。 */
+  { gua: 'CONFIG CORRUPT', exclude: [
+    'FileWatcher',
+  ], why: '命中 nightconfig 监视线程堆栈帧，不是解析失败，实测 2 次' },
+
+  /* ── 9. 尘垢 WORLD DATA：1 次 ──
+     `Chunk loading` 命中的是成功消息：
+       Async chunk loading for player lichaohong completed
+     同卦的 Cannot join world / Cannot deserialize / corrupted chunk 才是真信号。 */
+  { gua: 'WORLD DATA', removeKw: ['Chunk loading'],
+    why: '子串事故：命中 "Async chunk loading ... completed" 这条成功消息' },
+
+  /* ── 10. 障目 GRAPHICS：1 次 ──
+     `OpenGL error` 命中的是每次启动都会**无条件打印**的提示语：
+       [Render thread/INFO]: Creating GLProxy... If this is the last message
+       you see there must have been an OpenGL error.
+     它不是报错，是一句"如果这行之后日志就断了，说明前面有 GL 错误"的引导语。
+     真正的 GL 报错在更前面的行里，长得完全不一样。 */
+  { gua: 'GRAPHICS', exclude: ['Creating GLProxy'],
+    why: 'Creating GLProxy 提示语每次启动都打（条件性提示，非报错），实测 1 次' },
+];
+
+/* ============================================================
+   刻意**保留**的命中（看起来像误判，但证据表明是真阳性）
+   ------------------------------------------------------------
+   改这些之前请先想清楚，否则会制造漏诊：
+     · 迷阵 MIXIN FAILURE（18 次）—— 来自 epicfight 真正崩过的实例。
+       那两份日志崩完之后也写了退出标记，被我的粗分类归成"正常"。
+       这是**真阳性**，动它就是制造漏诊。
+     · 遥断 Connection reset / 旧典 NoSuchMethodError / 埋骨 level.dat
+       —— 都是 `Caused by: ...` 开头的真异常链。
+     · 名讳 .DS_Store / Non [a-z0-9_.-] character in namespace
+       —— 资源包里的文件确实命名不合法，只是 MC 会"ignoring"跳过。
+       对整合包玩家来说这是真问题（可能导致资源不加载）。
+     · 障目 OpenGL error —— **已移出本名单**：实为每次启动都无条件打印的
+       "Creating GLProxy... If this is the last message you see there must have
+       been an OpenGL error." 提示语，属噪音，已改为 exclude。
+       （我第一遍把它当成"真警告"判断错了，是被反样本测出来的。）
+   ============================================================ */
+const PRESERVE = [
+  'MIXIN FAILURE: InvalidInjectionException / Critical injection failure / mixin apply / could not find any targets matching',
+  'CONNECTION: Connection reset',
+  'INCOMPATIBLE: NoSuchMethodError',
+  'WORLD DATA: level.dat',
+  'PATH ENCODING: .DS_Store / Non [a-z0-9_.-] character in namespace',
+];
+
 /* 高危词黑名单：这些串单独看没判别力，加进去只会制造误判。
    「Currently, 」「Mod File: 」这类就是前车之鉴。 */
 const RISKY = [
@@ -280,4 +450,4 @@ function coverage(gua) {
   });
 }
 
-module.exports = { SIG, FIXES, RISKY, coverage };
+module.exports = { SIG, FIXES, PRECISION, PRESERVE, RISKY, coverage };

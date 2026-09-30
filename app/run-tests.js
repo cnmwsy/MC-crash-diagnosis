@@ -26,6 +26,13 @@ for (const f of files) {
     const q = m[2] != null ? +m[2] : +m[4];
     tp += p; tf += q;
     console.log((q || code ? 'FAIL ' : 'ok   ') + f.padEnd(24) + p + '/' + (p + q));
+    if (q || code) {
+      /* 失败时必须打出问题行。汇总数字只告诉你"有几个红"，
+         不告诉你"红在哪" —— 那等于要人再去猜。 */
+      const bad = out.split(/\r?\n/).filter(l => /✗|←|^\s*x\s|Error:|错误：/.test(l));
+      if (bad.length) bad.slice(0, 20).forEach(l => console.log('       ' + l.trim().slice(0, 200)));
+      else out.trim().split(/\r?\n/).slice(-3).forEach(l => console.log('       ' + l.slice(0, 200)));
+    }
     if (q || code) bad.push(f);
   } else if (code === 0 && /全部通过|ALL PASS/.test(out)) {
     console.log('ok   ' + f.padEnd(24) + '（全过，无计数）');

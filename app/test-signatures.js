@@ -126,6 +126,51 @@ NEG.forEach(([label, text]) => {
   ok('不误判：' + label, h.length === 0, '误判成 [' + h.join(',') + ']');
 });
 
+/* ══════════ 三之二、反样本：真实语料里的噪音行 ══════════
+   这批**逐字取自玩家本机 25 份日志**，不是编的。
+   作用：把 PRECISION 那轮踩过的坑钉死 —— 以后谁把这些词加回去，
+   这里立刻红。改这批之前请先看 real-signatures.js 里的 why。 */
+console.log('\n[3b] 反样本：真实日志噪音行（防复发）');
+
+const NOISE = [
+  ['Mixin 扫描类（992 次噪音源）', '[main/WARN] [mixin/]: Error loading class: vazkii/botania/client/gui/HUDHandler (java.lang.ClassNotFoundException: vazkii.botan)'],
+  ['Sodium 着色器补丁（同���行刷 133 遍）', '[Render thread/WARN]: Patched fract(worldpos.y + 0.001) to fract(worldpos.y + 0.01) to fix waving water disconnecting from other water blocks'],
+  ['Forge 模组发现进度行', '[main/DEBUG] [net.minecraftforge.fml.loading.moddiscovery.ModFileParser/LOADING]: Considering mod file candidate E:\\mc\\libraries\\net\\minecraft\\ver\\1.20.1\\foo.jar'],
+  ['资源包模型缺失告警', "[Worker-Main-5/WARN]: Exception loading blockstate definition: 'cratedelight:blockstates/brown_mushroom_crate.json' missing model for variant: 'cratedelight:b'"],
+  ['模型烘焙告警', "[Worker-Main-11/WARN] [net.minecraft.client.resources.model.ModelBakery/]: Unable to load model: 'maidmarriage:x#inventory' referencing missing"],
+  ['模型加载失败（ERROR 级但非致命）', '[Worker-Main-2/ERROR] [net.minecraft.client.resources.model.ModelManager/]: Failed to load model xiaoxuesjz:models/custom/baoxian.json'],
+  ['资源包扫描 DEBUG', '[Render thread/DEBUG] [net.minecraftforge.resource.ResourcePackLoader/CORE]: Generating PackInfo named mod:entity_model_features for mod file E:\\mc\\x.jar'],
+  ['模组 id 撞上 resourcepack', '[Render thread/INFO]: Reloading ResourceManager: vanilla, fabric (aclodgrabber, advanced_runtime_resource_pack, animatica)'],
+  ['watchdog 配置项名', "[main/WARN]: Option 'mixin.feature.integrated_server_watchdog' overriden (by user configuration) to 'false'"],
+  ['watchdog 模组名', '[main/DEBUG] [net.minecraftforge.fml.loading.moddiscovery.ModFileInfo/LOADING]: Found valid mod file fullstackwatchdog-1.0.1+1.19.2-forge.jar'],
+  ['Failed to load mod 是 model 的子串', '[Worker-Main-2/ERROR] [net.minecraft.client.resources.model.ModelManager/]: Failed to load model bucket_of_frog:models/item/cold.json'],
+  ['KubeJS 配方解析告警', "[KubeJS Recipe Event Worker 0/WARN]: Error parsing recipe dramaticdoors:x[minecraft:crafting_shaped]: {\"type\":\"minecraft:crafting_"],
+  ['geckolib 解析告警', '[Worker-ResourceReload-8/INFO] [STDERR/]: [software.bernie.geckolib.core.molang.MolangParser:parseSymbolsMolang:259]: java.lang.IndexOutOfBoundsException'],
+  ['音效播放告警', '[pool-15-thread-2/INFO]: [STDERR]: Error playing adjusted averaged sound: Index 1 out of bounds for length 0'],
+  ['模组后台拉 GitHub 超时', "[Thread-15/WARN]: Cannot read file from 'https://raw.githubusercontent.com/x/y.json': Connection timed out"],
+  ['模组 Patreon 检查超时', '[Render thread/WARN]: io exception while checking patreon: Read timed out'],
+  ['模组拉贡献者名单超时', '[Thread-20/WARN]: Failed to fetch contributors data from url https://raw.githubusercontent.com/x/y'],
+  ['异步 chunk loading 成功消息', '[Server thread/INFO]: Async chunk loading for player lichaohong completed'],
+  ['nightconfig 监视线程堆栈帧', 'at com.electronwill.nightconfig.core.file.FileWatcher$WatcherThread.run(FileWatcher.java:181) ~[core-3.6.4.jar]'],
+  ['OpenGL 提示语（非报错）', '[Render thread/INFO]: Creating GLProxy... If this is the last message you see there must have been an OpenGL error.'],
+];
+NOISE.forEach(([label, text]) => {
+  const h = hitNames(text);
+  ok('真实噪音不误判：' + label, h.length === 0, '误判成 [' + h.join(',') + ']');
+});
+
+/* 关键：噪音被排掉，但**真信号**不能被一起排掉。
+   遥断那一卦的排除串很容易误伤真的服务器掉线，这里钉死。 */
+ok('保住真信号：连不上 MC 服务器',
+   has('io.netty.channel.AbstractChannel$AnnotatedConnectException: Connection timed out: getsockopt: HOST/26.240.183.73:25565', 'CONNECTION'),
+   '行级排除把 25565 服务器超时误伤了');
+ok('保住真信号：真实 Caused by 异常链',
+   has('Caused by: java.lang.NoSuchMethodError: \'dev.kosmx.x.Bar.baz(int)\'', 'INCOMPATIBLE'),
+   'STDERR/FileWatcher 排除误伤了真异常');
+ok('保住真信号：资源包命名真问题',
+   has("[Render thread/WARN]: Non [a-z0-9_.-] character in namespace minecraft_K in pack CHS.zip, ignoring", 'PATH ENCODING'),
+   'WARN/DEBUG 排除误伤了真问题');
+
 /* ══════════ 四、行级排除专项（漏诊比误判更严重） ══════════ */
 console.log('[4] 行级排除：噪音行作废、真报错行必须留');
 

@@ -1,0 +1,41 @@
+fix(diagnose): 真实语料驱动的精度修补，误判 1606 → 73 次
+
+## 为什么要做这一轮
+上一轮加完关键词后，把玩家本机 25 份真实日志喂进匹配器，
+发现 **24 条关键词在正常退出日志上误触发，累计 1606 次**。
+用旧算法（整篇子串）跑同一批语料做 A/B 对比确认：
+**这不是本轮引入的回归，是 28 卦原有问题**（旧算法同样 20/25 误判）。
+
+## 改了什么（PRECISION，逐条都有真实日志证据）
+- 焦土 ASSET 939 次 → 资源/模型重载告警，游戏照常跑，加 7 条行级排除
+- 空囊 RESOURCE PACK 333 次 → `resourcepack` 12 字符太短撞模组 id，删词
+- 渊薮 MISSING FILES 122 次 → `libraries\net\minecraft` 撞 Forge 加载进度行，删词
+- 遥断 CONNECTION 133 次 → `disconnect` 撞 Sodium 的 waving water disconnecting，删词
+- 遥断 `Timed out` 71 次 → 59 次是模组后台拉 GitHub/Patreon 的 HTTP 超时，
+  排掉明确是 HTTP 客户端的；**保留 25565 服务器超时**
+- 越界 INDEX 57 次 → KubeJS/geckolib 解析告警，排 STDERR / Error parsing recipe
+- 悬机 TIMEOUT 35 次 → 裸 `Watchdog` 撞配置项名和 watchdog 模组名
+- 失和 23 次 → `Failed to load mod` 是 `Failed to load model` 的子串
+- 错杂 / 尘垢 / 障目 各 1-2 次 → nightconfig 堆栈帧、Async chunk loading 成功消息、
+  Creating GLProxy 提示语（我第一遍把后者当成"真警告"，判断错了，被反样本测出来）
+
+## 两个顺带修掉的机制 bug
+1. `en` 在 gua.json 里**不唯一**（WORLD DATA = 埋骨 + 尘垢），
+   add-sig.js 原来只改第一个卦，导致 `Chunk loading` 删除规则**静悄悄没生效**
+2. run-tests.js 原来只认一种汇总格式，另一半测试全被报成"无汇总行"；
+   失败时也不打问题行，只给数字等于让人猜
+
+## 刻意保留（PRESERVE，动了就是制造漏诊）
+迷阵 MIXIN FAILURE(18)、遥断 Connection reset、旧典 NoSuchMethodError、
+埋骨 level.dat、名讳 .DS_Store / Non[...] —— 逐行看过都是真阳性。
+
+## 结果
+- 误判 **1606 → 73 次**，关键词 24 → 11 条，剩余 11 条全部是有意保留的真阳性
+- 正常日志 **干净 1 → 9 份，误判 16 → 8 份**（剩下 8 份命中的都是 PRESERVE 卦）
+- 测试 13 个文件 **584 项全绿**（新增 20 条真实噪音反样本 + 3 条"不许误伤真信号"）
+- 卦库 145 → 141 关键词，7 个卦加行级排除
+
+新增 app/fp-report.js：逐条列出误判词 + 真实例句 + 同卦全部词，
+以后改词能量化，不靠印象。
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
