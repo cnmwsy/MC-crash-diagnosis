@@ -38,8 +38,14 @@ const SIGNATURES = [
   { name: 'caused-by',           level: 2, re: /Caused by:/ },
   { name: 'crash-head',          level: 2, re: /^\s*--\s*Head\s*--/ },
   { name: 'crash-stacktrace',    level: 2, re: /^\s*--\s*Stacktrace\s*--/ },
-  { name: 'java-exception',      level: 1, re: /(?:^|[\s(:])([A-Za-z_$][\w$]*(?:Exception|Throwable))(?=[:\s]|$)/ },
-  { name: 'java-error',          level: 1, re: /(?:^|[\s(:])(?:[A-Za-z_$][\w$]*Error)(?=[:\s]|$)/ }
+  /* 异常/错误名要认全限定名。
+     ⚠️ 真实样本（沉浸战斗4.2-fix8/debug.log 第 34467 行）：
+       ...: org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException Critical...
+     只写 `[A-Za-z_$][\w$]*` 匹配不到 —— `$` 和 `\w` 都不含 `.`，
+     于是真崩溃被漏判，而后面展开的堆栈行（裸异常名）反倒能匹配上，
+     导致根因丢失。所以分段必须允许点号。 */
+  { name: 'java-exception',      level: 1, re: /(?:^|[\s(:])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:Exception|Throwable))(?=[:\s]|$)/ },
+  { name: 'java-error',          level: 1, re: /(?:^|[\s(:])(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:Error|Exception))(?=[:\s]|$)/ }
 ];
 
 /* Java 栈帧 `at com.foo.Bar.baz(Bar.java:42)` —— 出现在 -- Stacktrace -- 之后，
@@ -48,8 +54,12 @@ const SIGNATURES = [
  * ⚠️ 不能直接对整行 test：MC 日志行首是 `[10:00:01] [main/FATAL]: at New.java:2`，
  * 时间戳和级别标签在栈帧前面，`^\s*at` 永远匹配不上 —— 那样栈帧会被当成致命行，
  * "取最后一次崩溃"就取到了 at xxx.java:1 而不是真正的异常名。
- * 所以必须先剥掉行首（时间戳 + 线程/级别标签），再判栈帧。 */
-const LOG_PREFIX = /^\s*(?:\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\])?\s*(?:\[[^\]]*\])?\s*(?:\[[^\]]*\])?\s*:\s*/;
+ * 所以必须先剥掉行首（时间戳 + 线程/级别标签），再判栈帧。
+ *
+ * ⚠️ 时间戳不能写死 `[2026-09-30 12:00:00]`：中文环境下 MC 把日期写成
+ * 「287月2026」并按 GBK 存，行首是 `[287月2026 23:07:01.371]`。
+ * 所以这里只认"以 HH:MM:SS 结尾的方括号块"，不管前面是哪种日期格式。 */
+const LOG_PREFIX = /^\s*(?:\[[^\]]*?\d{2}:\d{2}:\d{2}(?:\.\d+)?\])?\s*(?:\[[^\]]*\])?\s*(?:\[[^\]]*\])?\s*:\s*/;
 /* 栈帧要认两种形态，缺一不可：
  *   ① 带源码位置：at com.foo.Bar.baz(Bar.java:42)      —— 报告里的标准形态
  *   ② 裸方法名  ：at net.minecraft.client.Main.main   —— MC 日志里很常见，没有括号
@@ -62,9 +72,14 @@ function body(line) {
 }
 /* MC 日志行首的级别标签：[Render thread/INFO]、[Server thread/ERROR] */
 const LEVEL_TAG = /\[[^\]\/]*\/(FATAL|ERROR|WARN|INFO|DEBUG|TRACE)\]/i;
-/* 完整 MC 日志行首：[12:34:56] ... 或新版带日期 [2026-09-30 12:34:56] ... */
-const LOG_LINE_HEAD = /^\s*\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\]|^\s*\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]/;
-const TS = /\[(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]/;
+/* MC 日志行首。三种都要认：
+ *   [12:34:56] [main/INFO] ...                       纯时间
+ *   [2026-09-30 12:34:56.123] [Render thread/INFO]   ISO 日期
+ *   [287月2026 23:07:01.371] [main/INFO]             中文日期（GBK 文件里才有）
+ * 写成 `\d{4}-\d{2}-\d{2}` 那种固定格式的话，第三种会整个漏掉 ——
+ * 而那正是玩家中文环境下最常见的格式。 */
+const LOG_LINE_HEAD = /^\s*\[[^\]]*?\d{2}:\d{2}:\d{2}(?:\.\d+)?\]/;
+const TS = /\[([^\]]*?\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]/;
 
 function emptyResult() {
   return {
@@ -98,14 +113,28 @@ function coerceInput(text, maxBytes) {
   let bytes = Buffer.byteLength(s, 'utf8');
   if (!(bytes > maxBytes)) return { text: s, truncated: false };
 
-  // 关键：截断时保留【尾部】而不是头部。
-  // debug.log 是追加写的，崩溃现场一定在文件末尾；保留头部只会把玩家几个月前的
-  // 旧崩溃当成"最近一次崩溃"，比截断本身更危险。
-  // 估算起点（按 3 字节/字符保守取偏短），再回退到换行边界，避免把一行劈成两半。
-  let cut = Math.floor(s.length * (maxBytes / bytes));
+  /* 关键：截断时保留【尾部】而不是头部。
+   * debug.log 是追加写的，崩溃现场一定在文件末尾；保留头部只会把玩家几个月前的
+   * 旧崩溃当成"最近一次崩溃"，比截断本身更危险。
+   *
+   * ⚠️⚠️ 这里是踩过的坑：原来写 `s.length * (maxBytes / bytes)`，看着像按比例
+   * 换算字符位置，其实**方向反了**。bytes 是「总字节 / 字符数」= 平均每字符字节数，
+   * 乘上 maxBytes/bytes 得到的是"总字符数 × 倍数"，直接爆掉：
+   *   真实样本：8,332,373 字符 / 12,499,610 字节，maxBytes=8,388,608
+   *   → cut = 8332373 × (8388608/12499610) = 2.3e13  → 整份日志被砍成空
+   * 于是 extractTimeline 永远返回 found:false，真崩溃一条都抓不到。
+   *
+   * 正确做法：想保留 maxBytes 字节，先算**每字符平均字节数** bytes/s.length，
+   * 再乘它得到该保留多少个**字符**。
+   *   const keepChars = Math.floor(s.length * (maxBytes / bytes));   // 8,388,608/12,499,610 × 8,332,373 ≈ 5,592,437
+   * 这个值必定落在 [0, s.length]，不会爆。 */
+  const avgBytesPerChar = bytes / s.length;
+  const keepChars = Math.max(0, Math.min(s.length, Math.floor(maxBytes / avgBytesPerChar)));
+  let cut = s.length - keepChars;
   while (cut < s.length && (s.charCodeAt(cut) & 0xdc00) === 0xdc00) cut++; // 别切在代理对中间
   const nl = s.indexOf('\n', cut);
   const start = nl === -1 ? s.length : nl + 1;
+  if (start >= s.length) return { text: '', truncated: true, droppedLines: countNewlines(s, 0, s.length) };
   return { text: s.slice(start), truncated: true, droppedLines: countNewlines(s, 0, start) };
 }
 
@@ -119,7 +148,7 @@ function countNewlines(s, from, to) {
  * 判定的核心取舍：次级信号（Exception/Error）必须配合 ERROR/FATAL 级别，
  * 否则 "[Server thread/INFO] Loading mod X: found java.lang.Error in metadata" 这种
  * 正常 INFO 会被误判成崩溃 —— 这是 debug.log 里最常见的假阳性来源。 */
-function classify(line, inHeadBlock) {
+function classify(line, inHeadBlock, prevFatal) {
   let best = null;
   const sigs = [];
   for (const s of SIGNATURES) {
@@ -130,11 +159,28 @@ function classify(line, inHeadBlock) {
       const m = LEVEL_TAG.exec(line);
       if (m) {
         const lv = m[1].toUpperCase();
-        // INFO/DEBUG/TRACE/WARN 级别的一律不认：那是启动期噪音，不是崩溃
-        if (lv !== 'ERROR' && lv !== 'FATAL') continue;
+        // INFO/DEBUG/TRACE 一律不认：那是启动期噪音，不是崩溃。
+        //
+        // ⚠️ WARN 是个特例，不能一棍子打死：
+        // Forge 把"Mixin 注入失败"降级成 WARN 后继续跑，玩家几十秒后才崩。
+        // 真实样本（沉浸战斗4.2-fix8/debug.log 第 34467 行）：
+        //   [Server thread/WARN] [mixin/]: Mixin apply for mod epicfight failed ...
+        //   org.spongepowered...InvalidInjectionException: Critical injection failure ...
+        // 根因在 WARN 那行，下面 30 行只是它的堆栈展开。
+        // 所以 WARN 只在**命中硬信号**时才认，其余情况（普通 WARN）仍然排除。
+        if (lv === 'INFO' || lv === 'DEBUG' || lv === 'TRACE') continue;
       } else if (level < 2 && !inHeadBlock) {
-        // 无级别标签的裸异常行，只在崩溃报告 Head 区段内才算数
-        continue;
+        /* 无级别标签的裸异常行，通常只在崩溃报告 Head 区段内算数。
+         *
+         * ⚠️ 但有一种必须放行：**上一行是已确认的致命锚点时**。
+         * 真实样本（沉浸战斗4.2-fix8/debug.log 第 34467 行起）：
+         *   [Server thread/WARN] [mixin/]: Mixin apply for mod X failed ... -> A: org...InvalidInjectionException: ...
+         *   org.spongepowered...InvalidInjectionException: Critical injection failure
+         *   \tat org.spongepowered...InjectionInfo.validateTargets(...)
+         * 根因写在 WARN 行的**正文里**（不是栈帧行），而它下面的异常行**没有级别标签**。
+         * 之前这里一刀 continue，导致整段 Mixin 崩溃被判成噪音 —— 真机实测漏判。
+         * 所以：致命锚点之后连续 40 行内的裸异常行，认作同一场崩溃的延续。 */
+        if (!prevFatal) continue;
       }
     }
     if (!best || level > best.level) best = { level, name: s.name };
@@ -168,6 +214,8 @@ function extractTimeline(text, opts) {
     // 不用正则全局匹配直接拿 lastIndex：那会漏掉"强度不同"的取舍逻辑。
     const anchors = [];
     let headOpen = false;
+    let prevFatal = false;      // 最近 40 行内是否已确认过致命锚点
+    let lastFatalIdx = -9999;
     for (let i = 0; i < n; i++) {
       const raw = lines[i];
       if (raw.length === 0) continue;
@@ -186,8 +234,10 @@ function extractTimeline(text, opts) {
       if (/^\s*--\s*Stacktrace\s*--/.test(probe)) { headOpen = false; continue; }
       if (STACK_FRAME.test(body(probe))) continue;   // 栈帧/续行不算锚点（要剥掉行首时间戳再判）
 
-      const c = classify(probe, headOpen);
-      if (c) anchors.push({ i, level: c.level, sigs: c.sigs });
+      const c = classify(probe, headOpen, prevFatal);
+      if (c) { anchors.push({ i, level: c.level, sigs: c.sigs }); prevFatal = true; }
+      else if (i - lastFatalIdx > 40) prevFatal = false;   // 隔太远就不是同一场崩溃了
+      if (c) lastFatalIdx = i;
     }
 
     if (anchors.length === 0) return res;

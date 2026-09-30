@@ -27,6 +27,7 @@
       "env-probe.js",
       "divine.js",
       "debug-timeline.js",
+      "log-decode.js",
       "gua.json",
       "assets/char.png",
       "assets/bg.jpg",
@@ -37,11 +38,15 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico"

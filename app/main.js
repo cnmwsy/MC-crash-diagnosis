@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const modLocator = require('./mod-locator');
 const debugTimeline = require('./debug-timeline');
+const { decodeLog } = require('./log-decode');
 /* 新增的一层：只负责"MC 装在哪"（官方/PCL2/HMCL/MultiMC·Prism/自定义/手动）。
    它不参与任何诊断判断，也不碰卦库 —— 诊断核心与算卦模块都不受影响。 */
 const envProbe = require('./env-probe');
@@ -491,7 +492,11 @@ ipcMain.handle('latest-log', (_e, a) => {
       const len = Math.min(st.size, TAIL);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, st.size - len);
-      return { ok: true, content: buf.toString('utf8'), size: st.size, tail: st.size > TAIL };
+      /* 中文环境下 MC 的日志是 GBK（日期写成「287月2026」），
+         硬解 utf8 会让时间戳全变乱码，正则全部失配。 */
+      const dec = decodeLog(buf);
+      return { ok: true, content: dec.text, encoding: dec.encoding,
+               size: st.size, tail: st.size > TAIL };
     } finally { fs.closeSync(fd); }
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
@@ -513,16 +518,19 @@ ipcMain.handle('debug-log', (_e, a) => {
     if (!st.isFile()) return { ok: false, error: 'debug.log 不是文件' };
     const fd = fs.openSync(p, 'r');
     let text;
+    let encoding = 'utf8';
     let truncated = false;
     try {
       const len = Math.min(st.size, DEBUG_TAIL);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, st.size - len);
       truncated = st.size > len;
-      text = buf.toString('utf8');
+      /* GBK 兜底：中文环境的 MC 日志不是 UTF-8，乱码会让时间线全废 */
+      const dec = decodeLog(buf);
+      text = dec.text; encoding = dec.encoding;
     } finally { fs.closeSync(fd); }
     const tl = debugTimeline.extractTimeline(text, { truncated });
-    return { ok: true, size: st.size, truncated: truncated || tl.truncated, timeline: tl };
+    return { ok: true, size: st.size, encoding, truncated: truncated || tl.truncated, timeline: tl };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
