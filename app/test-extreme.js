@@ -12,34 +12,11 @@ const RD_PATH   = path.join(__dirname, 'renderer.js');
 const GUA = JSON.parse(fs.readFileSync(GUA_PATH, 'utf8'));
 const rd  = fs.readFileSync(RD_PATH, 'utf8');
 
-/* 括号配对提取，跳过字符串字面量 */
-function balanced(src, open){
-  const pairs = { '{':'}', '[':']' };
-  let d = 0, i = open;
-  for(; i < src.length; i++){
-    const c = src[i];
-    // ⚠️ 转义必须优先处理：正则里的 \[ \] 不配对，不跳过就会把函数体截断
-    if(c === '\\'){ i++; continue; }
-    if(c === '"' || c === "'" || c === '`'){
-      const q = c;
-      for(i++; i < src.length; i++){ if(src[i]==='\\'){i++;continue;} if(src[i]===q) break; }
-      continue;
-    }
-    if(c === '{' || c === '[') d++;
-    else if(c === '}' || c === ']'){ d--; if(d === 0) return i + 1; }
-  }
-  throw new Error('括号未闭合');
-}
-function sliceFunc(src, name){
-  const a = src.indexOf('function ' + name);
-  if(a < 0) throw new Error('renderer.js 里找不到 ' + name);
-  const b = src.indexOf('{', a);
-  const end = balanced(src, b);
-  const body = src.slice(a, end);
-  if(end - a < 80 || !body.trimEnd().endsWith('}'))
-    throw new Error('切片器把 ' + name + ' 切短了——多半是函数里有"字符类嵌字面 ["的正则，改用 new RegExp 字符串写法');
-  return body;
-}
+/* 括号配对提取已挪到 extract-renderer-func.js 共享。
+   原来内联的那个不跳注释，被 findCulprit 里一句
+   "jar 文件名里 [方括号] ..." 的注释算歪了，把函数体截断，
+   报出来的却是看不懂的"Unexpected token ')'"。 */
+const { sliceFunc, extractMatch } = require('./extract-renderer-func.js');
 
 /* diagnose 现在只是转发到 match-gua.js，本身不认识 window。
    这里把 GUA 和 MatchGua 一起注进沙箱 —— 和产品里 index.html 引两个 script

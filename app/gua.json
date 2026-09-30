@@ -394,7 +394,9 @@
       "incompatible mod set",
       "version is not compatible",
       "requires fabric-api",
-      "requires forge"
+      "requires forge",
+      "requires minecraft",
+      "Currently, minecraft is"
     ],
     "title": "模组之间版本不兼容",
     "txt": "两个模组对同一个依赖的版本要求不同，一个要新版一个要老版，物理上没法共存。",
@@ -661,7 +663,6 @@
       "LoadingErrorsFound",
       "FMLModLoadingException",
       "LoaderExceptionModCrash",
-      "Mod loading error has occurred",
       "Coremods are present but unloadable"
     ],
     "title": "Forge 和 Fabric 的模组混装了",

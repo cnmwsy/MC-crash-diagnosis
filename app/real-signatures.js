@@ -94,7 +94,15 @@ const SIG = [
 
   /* ── 5. 加载器本身崩了 ──
      注意拆成两条：补丁里的每条关键词只能进**一个**卦。
-     一条词同时进两个卦，两个卦会同时点亮，诊断结论就含糊了。 */
+     一条词同时进两个卦，两个卦会同时点亮，诊断结论就含糊了。
+
+     ⚠️ 2026-10-01 修正：这里**曾经**加过 "Mod loading error has occurred"，
+     结果把它挂到了「混 器」= "Forge 和 Fabric 的模组混装了"下面。
+     实际上它是 Forge **每一个**模组加载崩溃的 Description 通用措辞，
+     跟"混装"毫无关系 —— 玩家实测截图里就是这么被误导的：
+       Description: Mod loading error has occurred      ← 通用壳
+       Failure message: Mod xaerominimap requires minecraft 1.13.2   ← 真正的因
+     判别力在第二行。通用壳不能当关键词，已移到 FIXES 删掉。 */
   {
     id: 'loader-fail',
     part: 1,
@@ -110,7 +118,6 @@ const SIG = [
       'LoadingErrorsFound',
       'FMLModLoadingException',
       'LoaderExceptionModCrash',
-      'Mod loading error has occurred',
       'Coremods are present but unloadable',
     ],
   },
@@ -162,6 +169,30 @@ const SIG = [
     srcUrl: '真实语料 25 份日志实测（见 real-corpus-check.js）',
     kw: [
       // 'ClassNotFoundException' —— 暂不启用，见上方说明
+    ],
+  },
+
+  /* ── 5b. 模组版本 vs 游戏版本不匹配 ──
+     这是继 Mixin 之后**第二个有 [R] 实测样本**的类别，样本就是玩家
+     2026-10-01 那次：把 1.19.4 版 Xaero 小地图塞进 1.21.11 实例。
+
+     命中的两行成对出现，是 Forge 报版本冲突的标准措辞：
+       Failure message: Mod xaerominimap requires minecraft 1.13.2
+               Currently, minecraft is 1.21.11
+
+     为什么以前没查出来：上一轮我嫌 "Currently, " 太泛，把这个关键词删了。
+     教训 —— 泛不泛要**连着后面的内容**一起看，
+     "Currently, minecraft is" 里的 "minecraft is" 已经把它限定死了。 */
+  {
+    id: 'mod-version-mismatch',
+    gua: 'VERSION CONFLICT',
+    cat: 'Mod',
+    name: '模组版本和游戏版本对不上',
+    src: 'R',                                  // 玩家真机实测样本
+    srcUrl: '玩家实例 1.21.11-Forge_61.2.1 的 crash-2026-10-01_07.38.54-fml.txt',
+    kw: [
+      'requires minecraft',
+      'Currently, minecraft is',
     ],
   },
 
@@ -244,6 +275,11 @@ const FIXES = [
     gua: 'CORRUPT JAR',
     removeKw: ['ClassNotFoundException'],
     why: '实测 25 份正常日志里误触发 992 次（Mixin 扫描类的常规 WARN），本轮自己加的，自己撤',
+  },
+  {
+    gua: 'LOADER MISMATCH',
+    removeKw: ['Mod loading error has occurred'],
+    why: '这是 Forge 每个模组加载崩溃的 Description 通用措辞，跟"混装"无关；挂错卦会让玩家看到"Forge和Fabric混装了"这种误导结论',
   },
 ];
 

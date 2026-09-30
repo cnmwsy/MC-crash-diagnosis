@@ -46,7 +46,19 @@ const files = walk(ROOT, []).sort();
 /* 已知的真崩溃实例（见文件头）。允许中文路径，所以按目录名包含匹配。 */
 const CRASHY = ['沉浸战斗4.2-fix8', '远梦之棺'];
 
-let nCrashHit = 0, nCrashMiss = 0, nNormalClean = 0, nNormalDirty = 0, nUnknown = 0;
+/* 哪些实例崩过：看 crash-reports 目录里有没有报告。
+   这是**事实**，不是从日志文本里猜 —— 猜过一次，18 份正常日志被误判成崩过。 */
+const crashedInstances = new Set();
+for (const inst of fs.readdirSync(ROOT, { withFileTypes: true })) {
+  if (!inst.isDirectory()) continue;
+  try {
+    const cr = path.join(ROOT, inst.name, 'crash-reports');
+    if (fs.readdirSync(cr).some(x => /^crash-.*\.txt$/i.test(x))) crashedInstances.add(inst.name);
+  } catch (e) { /* 没有 crash-reports 目录 = 没崩过 */ }
+}
+const SHUTDOWN = /Stopping!|Saving chunks|Saving worlds|Closing|Stopping server/i;
+
+let nCrashHit = 0, nCrashMiss = 0, nNormalClean = 0, nNormalDirty = 0, nUnknown = 0, nCrashed = 0, nCrashedMiss = 0;
 const misses = [], dirties = [], unknown = [];
 
 for (const f of files) {
@@ -61,14 +73,26 @@ for (const f of files) {
   const inst = rel.split(path.sep)[0];
   const hits = M.diagnose(text, GUA) || [];
   const tag = hits.length ? hits.map(h => h.g.name.trim() + '(' + h.g.en + ')').join(' + ') : '（无）';
-  const isCrashY = CRASHY.some(c => inst.indexOf(c) !== -1);
   const encTag = enc === 'gbk' ? ' [GBK]' : (enc === 'unknown' ? ' [解码失败]' : '');
+  const isCrashY = CRASHY.some(c => inst.indexOf(c) !== -1);
 
+  /* ⚠️ 分类必须三态，而且不能用"日志里有没有 ERROR"来判断 ——
+     模组日常就会打一堆无害的 ERROR 行，试过一次，18 份正常日志全被
+     误归成"崩过"，指标直接废掉。
+     改用**实例级事实**：这个实例的 crash-reports 目录里有没有报告。
+     有 → 这个实例崩过，它所有日志都不该拿来看误判率。
+     崩过的 latest.log 末尾**也会**写 Stopping!，只按退出标志分会把
+     真阳性算成误判（之前 8 份"误判"里其实有一半是真崩溃）。 */
   if (isCrashY) {
     if (hits.length) { nCrashHit++; console.log('  [真崩溃] ' + rel + encTag + '\n            -> ' + tag); }
     else { nCrashMiss++; misses.push(rel + encTag); console.log('  [真崩溃] ' + rel + encTag + '\n            -> 漏诊！'); }
-  } else if (/Stopping!|Saving chunks|Saving worlds|Closing|Stopping server/i.test(text)) {
-    // 明确是正常退出的日志
+  } else if (crashedInstances.has(inst)) {
+    nCrashed++;
+    const bad = !hits.length;
+    if (bad) nCrashedMiss++;
+    console.log('  [崩过实例] ' + rel + encTag + '\n            -> ' + (hits.length ? tag : '★ 没命中（可能是漏诊，需要人工看）'));
+  } else if (SHUTDOWN.test(text)) {
+    // 确认没崩过的实例 + 有退出标志 = 干净退出的日志：一条卦都不该亮
     if (hits.length) { nNormalDirty++; dirties.push(rel + encTag + '  -> ' + tag); console.log('  [正常退出] ' + rel + encTag + '\n            -> 误判！' + tag); }
     else { nNormalClean++; }
   } else {
@@ -81,6 +105,7 @@ console.log('\n' + '-'.repeat(58));
 console.log('日志总数: ' + files.length);
 console.log('真崩溃实例 : 命中 ' + nCrashHit + ' / 漏诊 ' + nCrashMiss);
 console.log('正常退出   : 干净 ' + nNormalClean + ' / 误判 ' + nNormalDirty);
+console.log('崩过实例   : ' + nCrashed + ' 份日志（其中没命中的 ' + nCrashedMiss + ' 份，需人工确认）');
 console.log('无法判定   : ' + nUnknown + '（既没退出标志也不在已知崩溃名单里）');
 
 if (misses.length) { console.log('\n漏诊:'); misses.forEach(m => console.log('  ! ' + m)); }

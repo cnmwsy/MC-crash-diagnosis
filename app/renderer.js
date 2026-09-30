@@ -1039,8 +1039,9 @@ function renderResult(hit, cul, f, plan, also){
        : '未点名具体模块'}</span></div>`);
   rows.push(`<div class="mini-row"><span class="k">文件路径</span><span class="v mono-sm">${
     cul && cul.file ? esc(cul.file)
-    : (cul && cul.jar ? esc(cul.jar) + '（未在本机 mods 目录定位到）'
-                      : esc(f.instance || f.file || '拖入文件'))}</span></div>`);
+    : (cul && (cul.jarPath || cul.jar)
+        ? esc(cul.jarPath || cul.jar) + (cul.jar && cul.jarPath ? '（未在本机 mods 目录定位到）' : '')
+        : esc(f.instance || f.file || '拖入文件'))}</span></div>`);
   rows.push(`<div class="mini-row"><span class="k">错误位置</span><span class="v mono-sm">${
     evLine.n ? `报告第 ${evLine.n} 行` : '报告里没有可定位的特征行'}</span></div>`);
   if(cul && cul.mismatch === true){
@@ -1176,15 +1177,62 @@ function diagnose(text){
   return (typeof MatchGua !== 'undefined') ? MatchGua.diagnose(text, GUA) : null;
 }
 
-/* 点名模块：只认三种硬证据，宁可点不出也不乱点名 */
+/* 点名模块：只认硬证据，宁可点不出也不乱点名。
+   ⚠️ 2026-10-01 补了第 0 种格式 —— Forge 模组加载失败标准报告。
+      之前只有 Mixin / Suspected Mods / from mod|Mod ID 三种，
+      结果玩家实测那份报告里三样都没有，模组名和 jar 路径全丢：
+        -- MOD xaerominimap --
+            Mod File: ...\mods\[Xaero的小地图] Xaeros_Minimap_1.19.4_Forge_1.13.jar
+            Failure message: Mod xaerominimap requires minecraft 1.13.2
+      这套格式是 Forge 加载阶段失败的**标准**输出，比 Suspected Mods 常见得多。 */
 const NOT_A_MOD = /^(minecraft|forge|neoforge|fabricloader|fabric|fabric[-_]?api|java|mixin|modlauncher|securejarhandler|fmlloader|bootstrap)$/i;
 function findCulprit(text){
   if(!text) return null;
   const t = String(text);
   let m, hit = null;
 
-  m = t.match(/Mixin\s*\[\s*([A-Za-z0-9_.\-]{2,})\.mixins\.json[\s\S]{0,200}?FAILED/i);
-  if(m && !NOT_A_MOD.test(m[1])) hit = { id:m[1], ev:m[0].trim().slice(0,150) };
+  /* ── 第 0 种：Forge 模组加载失败标准报告 ──
+     优先度最高：它自带 Mod File 绝对路径，模组名和文件一步到位。
+     格式（-- MOD x -- / Details / Mod File / Failure message / Mod Version）：
+         -- MOD xaerominimap --
+         Details:
+             Mod File: /E:/.../mods/[Xaero的小地图] Xaeros_Minimap_1.19.4_Forge_1.13.jar
+             Failure message: Mod xaerominimap requires minecraft 1.13.2
+             Mod Version: 1.19.4
+     注意标题行是全大写 MOD，正文里是 "Mod File:"，两者只差一点，
+     所以匹配时区分大小写，免得把 "-- MOD" 误当成 "Mod File"。 */
+  m = t.match(/^-- MOD ([A-Za-z0-9_.\-]{2,}) --$/m);
+  if(m && !NOT_A_MOD.test(m[1])){
+    const blk = t.slice(m.index, m.index + 4000);
+    hit = { id: m[1], ev: m[0].trim(), fmt: 'fml' };
+    const mf = blk.match(/^\s*Mod File:\s*(.+)$/m);
+    if(mf){
+      /* Forge 把路径写成 /E:/... 这种 Unix 斜杠开头的样子，要还原成 Windows 路径。
+         另外 locateMod() 是拿 jar 名当"搜索键"在 mods 目录里匹配的，
+         传整条路径进去永远匹配不上 —— 所以拆成：
+           jar     = 文件名（给定位器）
+           jarPath = 完整路径（给界面显示） */
+      let p = mf[1].trim();
+      if(/^\/[A-Za-z]:[\\/]/.test(p)) p = p.slice(1).replace(/\//g, '\\');
+      hit.jarPath = p;
+      hit.jar = p.split(/[\\/]/).pop() || null;
+    }
+    const fm = blk.match(/^\s*Failure message:\s*(.+)$/m);
+    if(fm) hit.reason = fm[1].trim();
+    const mv = blk.match(/^\s*Mod Version:\s*(.+)$/m);
+    if(mv) hit.modVer = mv[1].trim();
+    /* jar 文件名里 [方括号] 前面是玩家看得懂的显示名 */
+    if(hit.jar){
+      const bn = hit.jar.split(/[\\/]/).pop();
+      const dn = bn.match(/^\[([^\]]{1,60})\]/);
+      hit.name = dn ? dn[1].trim() : null;
+    }
+  }
+
+  if(!hit){
+    m = t.match(/Mixin\s*\[\s*([A-Za-z0-9_.\-]{2,})\.mixins\.json[\s\S]{0,200}?FAILED/i);
+    if(m && !NOT_A_MOD.test(m[1])) hit = { id:m[1], ev:m[0].trim().slice(0,150) };
+  }
 
   if(!hit){
     m = t.match(/Suspected Mods[^\n]*\n([\s\S]{0,400}?)(?:\n\s*\n|$)/i);
@@ -1209,6 +1257,22 @@ function findCulprit(text){
     const jv = ((hit.jar.match(/-([0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?:forge|fabric|neoforge|quilt)(?:\.jar)?/i)
              || hit.jar.match(/\+?mc([0-9]+\.[0-9]+(?:\.[0-9]+)?)/i)) || [])[1];
     if(jv){ hit.jarVer = jv; hit.mismatch = gv ? (jv !== gv) : null; }
+  }
+
+  /* FML 格式自带"要求哪个版本 / 现在是哪个版本"的明文，
+     比从 jar 文件名里正则猜可靠得多 —— 优先用它。
+     玩家实测那份：requires minecraft 1.13.2 vs currently 1.21.11。 */
+  if(hit.fmt === 'fml' && hit.reason){
+    const needMC = (hit.reason.match(/requires\s+minecraft\s+([0-9][0-9A-Za-z.\-_]*)/i) || [])[1];
+    const nowMC  = ((t.match(/Currently,\s*minecraft is\s+([0-9][0-9A-Za-z.\-_]*)/i)
+                 || t.match(/Minecraft Version:?\s*([0-9][0-9A-Za-z.\-_]*)/i)) || [])[1];
+    if(needMC){
+      hit.needMC = needMC;
+      if(nowMC){ hit.gameVer = hit.gameVer || nowMC; hit.mismatch = (needMC !== nowMC); }
+      /* 拿不到当前版本时仍判不匹配：Forge 专门为这个需求写 Failure message，
+         本身就说明这个要求没被满足。猜不出具体差异，但"不匹配"这个事实成立。 */
+      else hit.mismatch = true;
+    }
   }
   return hit;
 }
