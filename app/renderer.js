@@ -20,7 +20,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let GUA = [], REPORTS = [], CURRENT = null, OVERRIDE = null, SHOT = null, tt;
 let SCAN_INFO = { scannedDirs:0, roots:[] };
+/* 已处理台账：allCount = 盘上总份数（含已处理），solvedCount = 被标记为已处理挡掉的 */
+let SOLVED = { allCount:0, solvedCount:0 };
 let lastReport = '', lastLog = '';
+
+/* 距今多久 —— 崩溃报告是历史档案，不标时间用户会以为"现在还在崩" */
+const agoOf = ms => {
+  if(!ms) return "—";
+  const d = Date.now() - ms;
+  if(d < 0) return "刚刚";
+  const h = Math.floor(d / 3600000);
+  if(h < 1) return "刚刚";
+  if(h < 24) return h + " 小时前";
+  const day = Math.floor(d / 86400000);
+  if(day < 30) return day + " 天前";
+  const mon = Math.floor(day / 30);
+  return mon < 12 ? (mon + " 个月前") : (Math.floor(mon / 12) + " 年前");
+};
 
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("on");
   clearTimeout(tt); tt=setTimeout(()=>t.classList.remove("on"),3000); }
@@ -62,15 +78,35 @@ function setDvFigure(cls){
   if(cls) f.classList.add(cls);
 }
 
+/* ── 思考链路步骤轴 ──
+   7 步常驻在推演面板左侧，用户随时能看到「推演到哪一步了」。
+   走过的留金色余痕（done），当前这步点亮（on），未到的保持暗色。
+   key 对应 #dvRail 里 li[data-k]，顺序即推演顺序。 */
+const RAIL_ORDER = ["obs","up","lo","ben","mv","bian","ex"];
+function dvSetStep(key){
+  const rail = $("#dvRail"); if(!rail) return;
+  const at = RAIL_ORDER.indexOf(key);
+  rail.querySelectorAll(".rk").forEach(li => {
+    const i = RAIL_ORDER.indexOf(li.getAttribute("data-k"));
+    li.classList.toggle("on",   i === at);
+    li.classList.toggle("done", at >= 0 && i < at);
+  });
+}
+function dvResetRail(){
+  const rail = $("#dvRail"); if(!rail) return;
+  rail.querySelectorAll(".rk").forEach(li => li.classList.remove("on","done"));
+}
+
 /* 右栏等待态：没开始诊断时别空着一块，给一句引导 */
 function dvIdle(){
   const box = $("#dvLines");
   if(!box) return;
+  dvResetRail();
   box.innerHTML =
     '<div class="dv-line idle"><span class="cu">»</span>' +
     '<span class="tx">把崩溃丢进来，我给你算一卦。</span></div>' +
     '<div class="dv-line idle"><span class="cu">»</span>' +
-    '<span class="tx">卦只是给你一个理解的角度——真正的原因，看左边。</span></div>';
+    '<span class="tx">卦只是给你一个理解的角度——真正的原因，看右侧「技术诊断」。</span></div>';
 }
 
 /* 底部日志坞：默认折叠，点标题栏展开（用户要求不占主要空间） */
@@ -134,17 +170,21 @@ async function init(){
   try{ window.guaguo.onNew(onNewCrash); }catch(e){}
   try{ GUA = await (await fetch("gua.json")).json(); }catch(e){ GUA=[]; }
   await refresh();
+  await probeEnv();          // 环境探测层：先让用户看到"找到 / 没找到 MC 装在哪"
   dvIdle();
   if(/[?&]auto=1/.test(location.search)) analyzeFlow();
 }
 
 async function refresh(){
   let scanInfo = { scannedDirs:0, roots:[] };
+  let solved = { allCount:0, solvedCount:0 };
   try{ const r = await window.guaguo.scan();
        REPORTS = r.reports || [];
-       scanInfo = { scannedDirs: r.scannedDirs || 0, roots: r.roots || [] }; }
+       scanInfo = { scannedDirs: r.scannedDirs || 0, roots: r.roots || [] };
+       solved = { allCount: r.allCount || REPORTS.length, solvedCount: r.solvedCount || 0 }; }
   catch(e){ REPORTS = []; }
   SCAN_INFO = scanInfo;
+  SOLVED = solved;
   if(REPORTS.length){
     CURRENT = REPORTS[0];
     $("#btnGo").disabled = false;
@@ -155,7 +195,11 @@ async function refresh(){
   renderSources();
   const inst = CURRENT ? (CURRENT.instance || "") : (OVERRIDE ? OVERRIDE.instance : "");
   const tag = $("#hInst");
-  if(tag) tag.textContent = inst ? ("实例 " + inst) : "实例 —";
+  if(tag){
+    const when = CURRENT ? agoOf(CURRENT.mtime) : (OVERRIDE ? "拖入文件" : "");
+    tag.textContent = inst ? ("实例 " + inst + (when ? " · " + when : ""))
+                           : (when ? when : "实例 —");
+  }
 
   /* 三态必须分开，否则用户分不清"扫不到目录"和"扫到了、但没崩溃"：
        ① 一个游戏目录都没找到 → 引导去添加（这是要修的问题）
@@ -165,7 +209,12 @@ async function refresh(){
   if(st){
     let txt = "NO DATA", cls = "";
     if(CURRENT || OVERRIDE){ txt = "READY"; cls = "gold"; }
-    else if(scanInfo.scannedDirs > 0){ txt = "没问题"; cls = "ok"; }
+    else if(scanInfo.scannedDirs > 0){
+      /* 扫到了目录、没有待处理报告 = 真的没问题。
+         如果这里面有"被标记已处理"的份数，说清楚，别让人以为程序瞎了 */
+      txt = solved.solvedCount > 0 ? ("没问题 · 已处理 " + solved.solvedCount + " 份") : "没问题";
+      cls = "ok";
+    }
     else { txt = "未找到目录"; cls = "bad"; }
     st.textContent = txt;
     st.classList.remove("gold","ok","bad");
@@ -186,6 +235,48 @@ async function onNewCrash(){
   toast("检测到新的崩溃记录 · 重新扫描完成");
 }
 
+/* ═══════════════ 环境探测层 ═══════════════
+   这一层只回答"Minecraft 装在哪"，不做任何诊断判断。
+   官方 / PCL2 / HMCL / MultiMC·Prism / 自定义路径 / 手动指定，
+   找到的目录会存下来，下次启动直接用。                        */
+let ENV_INFO = { found: false, envs: [] };
+
+async function probeEnv(){
+  try{
+    const r = await window.guaguo.probeEnv();
+    ENV_INFO = r || { found:false, envs:[] };
+  }catch(e){ ENV_INFO = { found:false, envs:[] }; }
+  renderEnv();
+}
+
+function renderEnv(){
+  const ul = $("#envList");
+  if(!ul) return;
+  const envs = ENV_INFO.envs || [];
+  if(!envs.length){
+    ul.innerHTML = `<li>
+      <span class="mk no">×</span>
+      <span class="nm">未检测到 Minecraft 环境</span>
+      <span class="st">点下面「手动选择游戏目录」</span>
+    </li>`;
+    return;
+  }
+  const rows = envs.slice(0, 8).map(e => {
+    const p = e.gameDir || e.dir || "";
+    const st = e.crash > 0 ? (e.crash + " 份崩溃")
+             : (e.versions ? (e.versions + " 个版本 · 无崩溃") : "无崩溃记录");
+    return `<li title="${esc(p)}">
+      <span class="mk ok">√</span>
+      <span class="nm">${esc(e.launcherName || "环境")} · ${esc(e.name || "")}${e.saved ? '<i class="saved">已存</i>' : ""}</span>
+      <span class="st ok">${esc(st)}</span>
+    </li>`;
+  });
+  if(envs.length > 8){
+    rows.push(`<li><span class="mk wait">…</span><span class="nm">另有 ${envs.length - 8} 个环境</span></li>`);
+  }
+  ul.innerHTML = rows.join("");
+}
+
 /* ═══════════════ 四路输入状态 ═══════════════ */
 async function renderSources(){
   const ul = $("#srcs");
@@ -195,12 +286,15 @@ async function renderSources(){
   const nDir = SCAN_INFO.scannedDirs || 0;
   const nRep = REPORTS.length;
   const hit = SCAN_INFO.roots.filter(r => r.count > 0);
+  const lastAge = nRep > 0 ? agoOf(REPORTS[0].mtime) : "";
   rows.push({
     ok: nDir > 0,
     name: "游戏目录",
     st: nDir === 0 ? "未找到 · 点下面添加"
-      : (nRep > 0 ? (nDir + " 个目录 / " + nRep + " 份报告")
-                  : (nDir + " 个目录 · 无崩溃记录")),
+      : (nRep > 0 ? (nDir + " 个目录 / " + nRep + " 份待处理 · 最近 " + lastAge)
+                  : (SOLVED.solvedCount > 0
+                      ? (nDir + " 个目录 · 无待处理（已处理 " + SOLVED.solvedCount + " 份）")
+                      : (nDir + " 个目录 · 无崩溃记录"))),
   });
 
   // 1) crash-report
@@ -224,11 +318,23 @@ async function renderSources(){
   // 4) 崩溃截图（辅助）
   rows.push({ ok: !!SHOT, name:"崩溃截图（辅助）", st: SHOT ? "已上传" : "未上传" });
 
-  ul.innerHTML = rows.map(r => `<li>
+  // 5) 已处理 —— 有就显示，点一下可全部撤销（标记错了要能拿回来）
+  if(SOLVED.solvedCount > 0){
+    rows.push({ ok:true, undo:true, name:"已处理", st: SOLVED.solvedCount + " 份 · 点此撤销" });
+  }
+
+  ul.innerHTML = rows.map(r => `<li${r.undo?' class="undo" title="把已处理的报告重新算作待处理"':''}>
     <span class="mk ${r.wait?'wait':(r.ok?'ok':'no')}">${r.wait?'…':(r.ok?'√':'×')}</span>
     <span class="nm">${esc(r.name)}</span>
     <span class="st ${r.ok?'ok':''}">${esc(r.st)}</span>
   </li>`).join("");
+
+  const u = ul.querySelector("li.undo");
+  if(u) u.onclick = async () => {
+    try{ await window.guaguo.solvedClear(); }catch(e){}
+    await refresh();
+    toast("已撤销 · 报告重新计为待处理");
+  };
 }
 const fmtSize = b => b<1024 ? b+" B" : b<1048576 ? (b/1024).toFixed(0)+" KB" : (b/1048576).toFixed(1)+" MB";
 
@@ -729,19 +835,22 @@ async function runDivine(ctx){
   $("#dvLines").innerHTML = "";
   $("#dvMath").innerHTML = "";
   const g = $("#dvGua"); if(g) g.classList.remove("show");
+  dvResetRail();
   setDvFigure("watch");
 
   const c = window.divine.cast();
   LAST_CAST = c;                      // 卦辞卡要用这卦，存起来
 
-  /* ① 观察 */
+  /* ① 观察：有截图就说"正在看这张图"，没有就说"正在看报告"——别撒谎 */
   setDvTag("观察", true);
-  await dvSay("让我看看这个异常记录。");
+  dvSetStep("obs");
+  await dvSay(SHOT ? "正在观察你放进来的这张崩溃截图。" : "正在观察这份崩溃报告。");
   await dvPause(500);
-  await dvSay("正在推演异常来源……");
+  await dvSay("让我看看异常是从哪儿冒出来的。");
 
   /* ② 上卦：数字滚到位再亮卦符 */
   setDvTag("上卦", true);
+  dvSetStep("up");
   const up = c.upper;
   const elUp = dvStepRoll("上卦", up, up.tri);
   await dvRoll(up, elUp);
@@ -750,6 +859,7 @@ async function runDivine(ctx){
 
   /* ③ 下卦 */
   setDvTag("下卦", true);
+  dvSetStep("lo");
   const lo = c.lower;
   const elLo = dvStepRoll("下卦", lo, lo.tri);
   await dvRoll(lo, elLo);
@@ -758,6 +868,7 @@ async function runDivine(ctx){
 
   /* ④ 本卦：六爻逐条画出，然后卦名才出现（这是全场高潮） */
   setDvTag("本卦", true);
+  dvSetStep("ben");
   const box = $("#dvMath");
   const stepBen = document.createElement("div");
   stepBen.className = "dv-step";
@@ -785,6 +896,7 @@ async function runDivine(ctx){
 
   /* ⑥ 动爻 */
   setDvTag("动爻", true);
+  dvSetStep("mv");
   const elMv = dvStepRoll("动爻", c.move, { sym:'', name:c.move.posName + '爻动', nat:'' });
   await dvRoll(c.move, elMv);
   await dvReveal(elMv, c.move);
@@ -792,6 +904,7 @@ async function runDivine(ctx){
 
   /* ⑦ 变卦 */
   setDvTag("变卦", true);
+  dvSetStep("bian");
   const stepBian = document.createElement("div");
   stepBian.className = "dv-step";
   stepBian.innerHTML = '<span class="lbl">变卦</span>' +
@@ -809,6 +922,7 @@ async function runDivine(ctx){
 
   /* ⑧ 收尾台词：全部来自真实诊断 */
   setDvTag("解释", true);
+  dvSetStep("ex");
   for(let i = (lines[2] ? 3 : 2); i < lines.length; i++) await dvSay(lines[i]);
 
   /* ⑨ 卦辞定格 */
@@ -867,6 +981,15 @@ function renderResult(hit, cul, f, plan){
   if(cul && cul.mismatch === true){
     rows.push(`<div class="mini-row"><span class="k">版本</span><span class="v warn">这个 jar 标称 ${esc(cul.jarVer||"?")}，你的游戏是 ${esc(cul.gameVer||"?")}</span></div>`);
   }
+  /* 「已解决」出口：crash-reports 是历史档案，修好了文件也不会自己消失。
+     没有这个出口，用户修好了再打开还是同一份旧报告，界面永远停在 READY。 */
+  if(f && f.path){
+    rows.push(`<div class="mini-row" style="border-bottom:0"><span class="k">处理状态</span>
+      <span class="v"><button class="mini ok" id="btnSolved">✓ 这个问题已解决</button>
+      <span style="display:block;margin-top:5px;color:var(--txt-faint);font-size:10.5px;line-height:1.55">
+        这份报告是 ${esc(agoOf(f.mtime))}留下的。标记后它不再算作「当前崩溃」；<br>
+        同一处再崩一次会重新出现。</span></span></div>`);
+  }
   rows.push(`<div class="mini-row" style="border-bottom:0"><span class="k"></span><span class="btnrow" style="margin:2px 0 0">
       ${evLine.n?`<button class="mini pri" id="btnJump">打开错误位置 · LINE ${evLine.n}</button>`:''}
       ${cul&&cul.file?`<button class="mini" id="btnOpenJar">在文件夹中显示</button>`:''}
@@ -906,6 +1029,26 @@ function renderResult(hit, cul, f, plan){
   const br = $("#btnOpenRep"); if(br) br.onclick = () => window.guaguo.openPath(f.path);
   /* 「返回」只把诊断过程栏收回待机，保留已生成的报告供查阅 */
   $("#btnAgain").onclick = () => { resetScan(); toast("已回到待机，报告保留在右侧"); };
+
+  /* 「已解决」→ 记进清单 → 重新扫描：
+     还有下一份就留着等用户点，一份不剩就自然回到「没问题」。 */
+  const bs = $("#btnSolved");
+  if(bs) bs.onclick = async () => {
+    bs.disabled = true; bs.textContent = "正在处理…";
+    try{
+      await window.guaguo.solvedAdd({
+        path: f.path, mtime: f.mtime, size: f.size,
+        file: f.file || "", instance: f.instance || ""
+      });
+    }catch(e){ /* 写不进去也不能崩界面 */ }
+    await refresh();
+    clearResult(); resetScan(); dvIdle();
+    if(CURRENT){
+      toast("已标记解决 · 还剩 " + REPORTS.length + " 份待处理：" + (CURRENT.instance || CURRENT.file));
+    }else{
+      toast("已标记解决 · 当前没有待处理的崩溃了");
+    }
+  };
 
   el.hidden = false;
   $("#resIdle").hidden = true;
@@ -1038,5 +1181,43 @@ $("#dvSkip").onclick = () => { dvSkipFlag = true; toast("已跳过推演"); };
 $("#btnRescan").onclick = async () => { await refresh(); toast(REPORTS.length ? "已重新扫描" : "仍未找到崩溃记录"); };
 $("#btnAdd").onclick = async () => { const r = await window.guaguo.pickRoot();
   if(r.ok){ toast("已添加游戏目录"); await refresh(); } };
+
+/* 「关于 · 来源」：GFDL 1.3 要求协议全文必须真实可见，
+   所以协议正文打进包里（assets/GFDL-1.3.txt），首次打开时才读。 */
+const abBtn = $("#btnAbout"), abMask = $("#abMask");
+if(abBtn && abMask){
+  abBtn.onclick = async () => {
+    abMask.classList.add("on");
+    const box = $("#abLicense");
+    const av = $("#abVer");
+    if(av){
+      try{ av.textContent = "v" + await window.guaguo.ver(); }catch(e){ av.textContent = ""; }
+    }
+    if(!box.dataset.loaded){
+      let txt = "";
+      try { txt = await window.guaguo.licenseText(); } catch(e){ txt = ""; }
+      box.textContent = txt || "（协议全文读取失败。可访问 https://www.gnu.org/licenses/fdl-1.3.html 查看）";
+      box.dataset.loaded = "1";
+    }
+  };
+  $("#abClose").onclick = () => abMask.classList.remove("on");
+  abMask.onclick = e => { if(e.target === abMask) abMask.classList.remove("on"); };
+  document.addEventListener("keydown", e => {
+    if(e.key === "Escape") abMask.classList.remove("on");
+  });
+}
+
+/* 环境探测：找不到时手动指定目录（会保存，下次自动用） */
+const ep = $("#btnEnvPick");
+if(ep) ep.onclick = async () => {
+  const r = await window.guaguo.envPick().catch(() => ({ ok:false }));
+  if(r.ok){
+    toast(r.isGame ? "已记住这个游戏目录" : "已添加目录（未识别到游戏特征，仍会扫描）");
+    await refresh();
+    await probeEnv();
+  }else if(!r.canceled){
+    toast("这个目录不存在或无法读取");
+  }
+};
 
 init();

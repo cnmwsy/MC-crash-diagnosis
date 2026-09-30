@@ -1707,6 +1707,185 @@ body::after{
 .dock-fold.open .dockhd .tag{ margin-left:10px; }
 .dock-fold:not(.open) .dockhd .tag{ margin-left:auto; }
 
+/* ── 关于 / 数据来源（GFDL 1.3 合规入口：协议全文必须能在应用内看到） ── */
+.aboutbtn{
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;
+  padding:3px 8px;background:transparent;border:1px solid var(--gold-dim);
+  border-radius:2px;color:var(--gold);cursor:pointer;transition:.15s;
+}
+.aboutbtn:hover{background:rgba(201,162,39,.1);border-color:var(--gold);color:var(--gold-lt)}
+.abmask{
+  position:fixed;inset:0;z-index:300;display:none;
+  align-items:center;justify-content:center;
+  background:rgba(6,6,8,.88);
+}
+.abmask.on{display:flex}
+.abbox{
+  width:min(780px,92vw);max-height:86vh;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,#14120c,#0a0908);
+  border:1px solid var(--gold-dim);border-radius:3px;
+  box-shadow:0 18px 60px rgba(0,0,0,.75);
+}
+.abhd{
+  display:flex;align-items:center;gap:10px;padding:13px 16px;flex:none;
+  border-bottom:1px solid rgba(138,111,28,.45);
+}
+.abhd b{font-family:var(--mono);font-size:11.5px;letter-spacing:.2em;color:var(--gold)}
+.abhd span{font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;color:var(--txt-faint)}
+.abclose{
+  margin-left:auto;background:transparent;border:1px solid var(--gold-dim);
+  color:var(--gold);border-radius:2px;cursor:pointer;
+  font-family:var(--mono);font-size:12px;width:26px;height:22px;line-height:1;
+}
+.abclose:hover{background:rgba(201,162,39,.12);color:var(--gold-lt)}
+.abbody{padding:14px 16px 16px;overflow:auto}
+.abmeta{font-size:12px;line-height:1.9;color:var(--txt);margin-bottom:12px}
+.abmeta .k{
+  font-family:var(--mono);font-size:10px;letter-spacing:.14em;
+  color:var(--gold-dim);display:inline-block;min-width:78px;
+}
+.abnote{
+  font-size:11.5px;line-height:1.75;color:var(--txt-dim);
+  padding:9px 11px;margin-bottom:13px;
+  border-left:2px solid var(--gold-dim);background:rgba(201,162,39,.05);
+}
+.ablic-hd{
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;
+  color:var(--gold-dim);margin:0 0 6px;
+}
+.ablic{
+  font-family:var(--mono);font-size:10.5px;line-height:1.7;white-space:pre-wrap;
+  color:var(--txt-dim);background:#08080a;
+  border:1px solid rgba(138,111,28,.35);border-radius:2px;
+  padding:11px;height:36vh;overflow:auto;
+}
+/* 环境探测层：已保存的目录给个小标记，用户能看出"这个是记住的" */
+.srcs li .saved{
+  font-style:normal;font-family:var(--mono);font-size:9px;letter-spacing:.1em;
+  color:var(--gold-dim);border:1px solid var(--gold-dim);
+  border-radius:2px;padding:0 3px;margin-left:4px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   0.9.10 主视觉重构：人物 → 思考链路 → 诊断结果
+   ---------------------------------------------------------------
+   ① 截图入口缩到顶栏：不再有浮层压在先生身上
+   ② 推演链路从「人物下方」搬到「人物右侧」，与人物并排
+   ③ 7 步思考链路常驻可见（竖向步骤轴 + 流式内容），不被任何浮层遮挡
+   风格不变：黑金 + 木质算卦区 + 方块人。不引入红石 / 工业 / 机械元素。
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── ① 顶栏截图入口：小、扁、不抢戏 ── */
+.shotentry{ flex:none;display:flex;align-items:center;gap:6px;margin-left:8px; }
+.se-box{
+  display:flex;align-items:center;gap:7px;
+  width:196px;height:32px;padding:0 9px;
+  border:1px dashed #3a2a18;border-top-color:#5a4126;
+  background:linear-gradient(180deg,#241a0f,#171108);
+  box-shadow:inset 0 1px 0 rgba(255,220,160,.08);
+  cursor:pointer;overflow:hidden;
+}
+.se-box:hover{ border-color:var(--gold-dim); }
+.se-box.on{ border-style:solid;border-color:var(--gold);
+  box-shadow:0 0 0 1px rgba(201,162,39,.35), 0 0 14px rgba(201,162,39,.22); }
+.se-ic{ flex:none;font-size:12px;opacity:.55; }
+.se-idle{ display:flex;flex-direction:column;line-height:1.22;min-width:0; }
+.se-idle b{ font-size:11px;font-weight:400;color:var(--gold-dim);white-space:nowrap; }
+.se-idle i{ font-size:9px;font-style:normal;color:#6f6250;white-space:nowrap; }
+.se-img{ display:none;width:24px;height:24px;flex:none;object-fit:cover;
+  border:1px solid var(--wood-l); }
+.se-name{ display:none;flex:1;min-width:0;font-family:var(--mono);font-size:9.5px;
+  color:#9c8a6d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.se-tag{ display:none;flex:none;font-family:var(--mono);font-size:8.5px;letter-spacing:.1em;
+  color:#1a1209;background:var(--gold);padding:1px 4px; }
+.se-clr{ display:none;flex:none;width:22px;height:22px;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:10px;color:#8b7a5e;background:transparent;
+  border:1px solid #2b1d10;border-top-color:var(--wood-d);cursor:pointer; }
+.se-clr:hover{ color:var(--gold-lt);border-color:var(--gold-dim); }
+.shotentry.has .se-box{ border-style:solid;border-color:var(--wood-l);width:176px; }
+.shotentry.has .se-idle{ display:none; }
+.shotentry.has .se-img,.shotentry.has .se-name,.shotentry.has .se-tag{ display:block; }
+.shotentry.has .se-clr{ display:flex; }
+
+/* ── ② 人物与链路并排：人物在左，链路在右 ── */
+.dv-stage{ flex:1;min-height:0;min-width:0;display:flex;flex-direction:row; }
+.col-hero .dv-scene{
+  flex:0 0 clamp(250px,36%,368px);
+  height:auto;min-height:0;
+  border-bottom:0;border-right:3px solid #1d150c;
+}
+/* 人物：场景内居中略偏左（整体看就是「主区域左侧偏中」），完整不被裁 */
+.dv-figure{
+  position:absolute;left:0;right:0;bottom:84px;margin-left:0;width:auto;
+  display:flex;justify-content:center;transform:translateX(-8%);z-index:1;
+}
+.dv-figure img{ width:160px; }
+/* 桌子在人前面：遮住脚，才有「站在桌后」的层次，而不是「贴在墙上」 */
+.col-hero .desk{ bottom:0;height:86px;z-index:2; }
+.col-hero .book{ right:8px;bottom:84px;width:66px;height:24px; }
+.col-hero .book::after{ height:10px;left:5px;right:5px;top:4px; }
+.col-hero .book .bmark{ top:16px;width:22px;margin-left:-11px; }
+
+/* ── ③ 推演链路：竖向步骤轴 + 流式内容 ── */
+.col-hero .dv-panel{
+  flex:1 1 auto;min-width:0;min-height:0;max-height:none;
+  padding:0;overflow:hidden;display:flex;
+}
+.dv-chain{ display:flex;flex:1;min-width:0;min-height:0; }
+.dv-rail{
+  flex:none;width:68px;margin:0;padding:11px 0 11px 8px;list-style:none;
+  display:flex;flex-direction:column;gap:3px;
+  border-right:1px solid rgba(255,220,160,.10);
+  background:linear-gradient(90deg,rgba(0,0,0,.24),rgba(0,0,0,0));
+}
+.dv-rail .rk{
+  display:flex;align-items:center;gap:6px;
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.02em;
+  color:#5b5040;white-space:nowrap;transition:color .28s;
+}
+.dv-rail .rk i{
+  flex:none;width:6px;height:6px;background:#3a2e1e;
+  box-shadow:0 0 0 1px #241a0f;transform:rotate(45deg);
+  transition:background .28s,box-shadow .28s;
+}
+.dv-rail .rk.done{ color:#8b7a5e; }
+.dv-rail .rk.done i{ background:var(--gold-dim); }
+.dv-rail .rk.on{ color:var(--gold-lt); }
+.dv-rail .rk.on i{ background:var(--gold-lt);
+  box-shadow:0 0 0 1px #241a0f, 0 0 9px rgba(240,193,75,.8); }
+.dv-flow{ flex:1;min-width:0;overflow-y:auto;padding:11px 14px 14px; }
+.dv-flow::-webkit-scrollbar{width:7px}
+.dv-flow::-webkit-scrollbar-thumb{background:var(--wood-d);border-radius:3px}
+
+/* 窄窗口兜底：并排挤不下就退回上下，链路依然完整可见 */
+@media (max-width:1040px){
+  .se-box{ width:166px; }
+  .se-idle i{ display:none; }
+  .hstat .pill:first-child{ display:none; }
+}
+@media (max-width:900px){
+  .dv-stage{ flex-direction:column; }
+  .col-hero .dv-scene{ flex:0 0 232px;border-right:0;border-bottom:3px solid #1d150c; }
+}
+
+/* ═══════════ 0.9.11 报告生命周期 ═══════════
+   crash-reports 是历史档案，修好了文件也不会消失，
+   所以「已解决」必须由用户点一下，程序才知道这份不用再算了。 */
+
+/* 「✓ 这个问题已解决」——绿色是与「没问题」同一个语义色，点下去就是复位 */
+.mini.ok{
+  background:rgba(90,208,122,.09);
+  border-color:rgba(90,208,122,.42);
+  color:#7fd699;
+}
+.mini.ok:hover{ background:rgba(90,208,122,.16);border-color:#5ad07a;color:#a9e8bb; }
+.mini.ok:disabled{ opacity:.55;cursor:default; }
+
+/* 数据来源里那一行「已处理 N 份 · 点此撤销」——可点，但要看得出来 */
+#srcs li.undo{ cursor:pointer; }
+#srcs li.undo:hover .st{ color:var(--gold-lt);text-decoration:underline; }
+#srcs li.undo .st{ color:#7fd699; }
+
 </style>
 </head>
 <body>
@@ -1719,10 +1898,27 @@ body::after{
       <div class="t1">MINECRAFT</div>
       <div class="t2">崩 溃 诊 断 终 端</div>
     </div>
+
+    <!-- ══ 崩溃截图入口（顶栏） ══
+         它只是**功能入口**，不是主视觉。缩成一条小框放在标题旁边，
+         不再作为浮层压在算卦先生身上。只保留两个动作：拖入 / 选择。 -->
+    <div class="shotentry" id="dvLookat">
+      <div class="se-box" id="shotBox" title="把崩溃截图拖进来，或点击选择文件（不传也能诊断）">
+        <span class="se-ic">📷</span>
+        <span class="se-idle" id="lkIdle"><b>拖入崩溃截图</b><i>点击选择文件 · 可不传</i></span>
+        <img class="se-img" id="shotImg" alt="崩溃截图">
+        <span class="se-name" id="shotName"></span>
+        <span class="se-tag">已附</span>
+      </div>
+      <button class="se-clr" id="shotClear" title="移除截图">✕</button>
+    </div>
+    <input type="file" id="shotFile" accept="image/*" style="display:none">
+
     <div class="hstat">
       <span class="pill" id="hInst">实例 —</span>
       <span class="pill" id="hStage">待机</span>
       <span class="ver" id="ver">—</span>
+      <button class="aboutbtn" id="btnAbout" title="关于本工具 · 数据来源与许可">关于 · 来源</button>
     </div>
   </div>
   <div class="power"><i id="power"></i></div>
@@ -1744,37 +1940,35 @@ body::after{
           <div class="dv-figure" id="dvChar">
             <img src="assets/char.png" alt="算卦先生">
           </div>
-          <!-- 先生正在"观察"的截图 -->
-          <div class="dv-lookat" id="dvLookat">
-            <div class="shot" id="shotBox">
-              <div class="lk-frame">
-                <img id="shotImg" alt="崩溃截图">
-                <span class="lk-tag">正在观察</span>
-              </div>
-              <div class="lk-idle" id="lkIdle">
-                <span class="lk-cam">📷</span>
-                <b>把崩溃截图拖到这里</b>
-                <i>或点击选择 · 不传也能诊断</i>
-              </div>
-            </div>
-            <div class="sh-meta" id="shMeta">
-              <span id="shotName"></span>
-              <button id="shotClear">移除 REMOVE</button>
-            </div>
-          </div>
           <div class="dv-floor"></div>
         </div>
+
+        <!-- 推演链路：紧贴人物右侧，不是压在人物上方。
+             左侧是 7 步常驻步骤轴，右侧是流式推演内容。 -->
         <div class="dv-panel">
-          <div id="dvLines"></div>
-          <div class="dv-math" id="dvMath"></div>
-          <div class="dv-gua" id="dvGua">
+          <div class="dv-chain">
+            <ol class="dv-rail" id="dvRail">
+              <li class="rk" data-k="obs"><i></i><span>观察截图</span></li>
+              <li class="rk" data-k="up"><i></i><span>分析上卦</span></li>
+              <li class="rk" data-k="lo"><i></i><span>分析下卦</span></li>
+              <li class="rk" data-k="ben"><i></i><span>本卦生成</span></li>
+              <li class="rk" data-k="mv"><i></i><span>动爻变化</span></li>
+              <li class="rk" data-k="bian"><i></i><span>变卦结果</span></li>
+              <li class="rk" data-k="ex"><i></i><span>问题解释</span></li>
+            </ol>
+            <div class="dv-flow">
+              <div id="dvLines"></div>
+              <div class="dv-math" id="dvMath"></div>
+              <div class="dv-gua" id="dvGua">
             <div class="g-top">
               <span class="g-name" id="gName">—</span>
               <span class="g-ord" id="gOrd"></span>
             </div>
             <div class="g-sub" id="gSub"></div>
             <div class="g-slogan" id="gSlogan"></div>
-            <div class="g-warn">卦象随机生成，仅供理解与观看推演过程，<b>不是诊断结论</b>；请以右侧「技术诊断」为准。</div>
+              <div class="g-warn">卦象随机生成，仅供理解与观看推演过程，<b>不是诊断结论</b>；请以右侧「技术诊断」为准。</div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1786,13 +1980,21 @@ body::after{
         <button class="mini" id="dvSkip">跳过推演 · SKIP</button>
         <span class="dv-note">卦象随机生成，仅供理解；结论以右侧技术诊断为准</span>
       </div>
-      <input type="file" id="shotFile" accept="image/*" style="display:none">
     </section>
 
     <!-- ════ 右 35%：技术诊断（精简） ════ -->
     <section class="col col-tech col-mini" id="home">
       <div class="colhd"><span class="ix">02</span>技术诊断 · DIAGNOSIS<span class="tag" id="srcTag">SCAN</span></div>
       <div class="colbody">
+
+        <!-- 环境探测层：先回答"MC 装在哪"，再谈诊断 -->
+        <div class="blk">
+          <div class="sec-h">游 戏 环 境 · ENVIRONMENT</div>
+          <ul class="srcs" id="envList"></ul>
+          <div class="foot" id="envFoot">
+            <button id="btnEnvPick">手动选择游戏目录</button>
+          </div>
+        </div>
 
         <div class="blk">
           <div class="sec-h">数 据 来 源 · SOURCES</div>
@@ -1846,6 +2048,33 @@ body::after{
   </section>
 </div>
 <div class="toast" id="toast"></div>
+
+<!-- ════════ 关于 / 数据来源（GFDL 1.3 要求随附协议全文） ════════ -->
+<div class="abmask" id="abMask">
+  <div class="abbox">
+    <div class="abhd">
+      <b>关于 · 数据来源</b>
+      <span>ABOUT &amp; CREDITS</span>
+      <button class="abclose" id="abClose" title="关闭">✕</button>
+    </div>
+    <div class="abbody">
+      <div class="abmeta">
+        <div><span class="k">工具</span>方块智算 · Minecraft 崩溃诊断终端 <span id="abVer"></span></div>
+        <div><span class="k">发布者</span>古月文心</div>
+        <div><span class="k">崩溃语料</span>crashmc.com（GlobeMC / 河豚分析）</div>
+        <div><span class="k">语料许可</span>GNU 自由文档许可证 1.3（GFDL 1.3）</div>
+      </div>
+      <div class="abnote">
+        本工具的卦象 / 崩溃语料来自 crashmc.com 的公开文档，该项目以 <b>GFDL 1.3</b> 发布。
+        按该协议要求，本工具在使用这些文档的同时，随附下方完整协议全文，并保留原作者署名。
+        <br>本工具的程序代码与上述语料相互独立，语料部分仍受 GFDL 1.3 约束。
+      </div>
+      <p class="ablic-hd">GNU FREE DOCUMENTATION LICENSE · VERSION 1.3（全文）</p>
+      <div class="ablic" id="abLicense">正在读取协议全文…</div>
+    </div>
+  </div>
+</div>
+
 <div id="dbg" style="display:none;position:fixed;left:8px;bottom:8px;z-index:999;
   font:11px/1.6 Consolas,monospace;color:#0f0;background:#000;padding:6px 9px;white-space:pre"></div>
 <script src="divine.js"></script>

@@ -14,8 +14,16 @@ contextBridge.exposeInMainWorld('guaguo', {
   pickRoot:  ()      => ipcRenderer.invoke('pick-root'),
   /* 读当前自定义目录配置 */
   config:    ()      => ipcRenderer.invoke('config'),
+  /* 环境探测层：官方 / PCL2 / HMCL / MultiMC·Prism / 自定义路径 */
+  probeEnv:  ()      => ipcRenderer.invoke('probe-env'),
+  /* 找不到环境时手动指定目录（会保存，下次自动用） */
+  envPick:   ()      => ipcRenderer.invoke('env-pick'),
+  /* 移除已保存的目录 */
+  envForget: (d)     => ipcRenderer.invoke('env-forget', d),
   /* 版本号 */
   ver:       ()      => ipcRenderer.invoke('ver'),
+  /* GFDL 1.3 协议全文（语料合规：必须能在使用者面前完整呈现） */
+  licenseText: ()    => ipcRenderer.invoke('license-text'),
   /* 定位元凶模组文件（返回 mods 里的真实路径） */
   locateMod: (a)     => ipcRenderer.invoke('locate-mod', a),
   /* 四路输入之二：读 latest.log（只回尾部 512KB） */
@@ -24,6 +32,10 @@ contextBridge.exposeInMainWorld('guaguo', {
   snippet:   (a)     => ipcRenderer.invoke('snippet', a),
   /* 用系统默认程序打开文件 */
   openPath:  (p)     => ipcRenderer.invoke('open-path', p),
+  /* 已解决清单：修好了就标记掉，别让旧报告永远占着"当前崩溃"的位置 */
+  solvedAdd:   (f)  => ipcRenderer.invoke('solved-add', f),
+  solvedList:  ()   => ipcRenderer.invoke('solved-list'),
+  solvedClear: ()   => ipcRenderer.invoke('solved-clear'),
   /* 实时盯梢：发现新崩溃时回调（返回取消监听的函数） */
   onNew:     (cb)    => { const h = (_e, r) => cb(r); ipcRenderer.on('crash-new', h);
                           return () => ipcRenderer.removeListener('crash-new', h); },

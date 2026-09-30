@@ -7,6 +7,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const modLocator = require('./mod-locator');
+/* 新增的一层：只负责"MC 装在哪"（官方/PCL2/HMCL/MultiMC·Prism/自定义/手动）。
+   它不参与任何诊断判断，也不碰卦库 —— 诊断核心与算卦模块都不受影响。 */
+const envProbe = require('./env-probe');
 
 let win = null;
 
@@ -50,11 +53,47 @@ function writeCfg(c) {
   } catch (e) { console.error('配置保存失败', e); }
 }
 
+/* ---------------- 已解决清单（0.9.11） ----------------
+   crash-reports 是**历史档案**：Minecraft 崩一次就写一份 txt，你修好了它也**不会去删**。
+   于是只要文件还在盘上，程序就永远把它当成"当前崩溃"——
+     修好了 → 再打开 → 还是那份旧报告 → 永远回不到「没问题」，
+     甚至会把几十天前的陈年旧账翻出来当新问题。
+   程序无法自己知道"你修好了"，所以「已解决」必须由用户点一下确认，
+   记进清单，下次扫描时跳过。
+   指纹 = 路径 + mtime + size：同一个文件又崩出一份新的时指纹不匹配，
+   保证"又崩了"绝不会被当年的"已解决"误吞。                          */
+const solvedPath = () => path.join(app.getPath('userData'), 'solved.json');
+const fpOf = f => `${f.path}|${Math.round(f.mtime || 0)}|${f.size || 0}`;
+
+function readSolved() {
+  try {
+    const j = JSON.parse(fs.readFileSync(solvedPath(), 'utf8').replace(/^\uFEFF/, ''));
+    return (j && Array.isArray(j.list)) ? j : { list: [] };
+  } catch { return { list: [] }; }
+}
+function writeSolved(j) {
+  try {
+    fs.mkdirSync(path.dirname(solvedPath()), { recursive: true });
+    fs.writeFileSync(solvedPath(), JSON.stringify(j, null, 2), 'utf8');
+  } catch (e) { console.error('已解决清单保存失败', e); }
+}
+
+/* 过滤已解决 + 顺手把清单里已经不在盘上的条目清掉（否则清单只会越攒越长） */
+function filterSolved(all) {
+  const j = readSolved();
+  const onDisk = new Set(all.map(fpOf));
+  const kept = j.list.filter(x => onDisk.has(x.fp));   // 文件都没了就不用再记
+  if (kept.length !== j.list.length) writeSolved({ list: kept });
+  const keptSet = new Set(kept.map(x => x.fp));
+  const open = all.filter(f => !keptSet.has(fpOf(f)));
+  return { reports: open, solvedCount: all.length - open.length };
+}
+
 /* ---------------- 内置候选目录（各启动器的默认位置） ---------------- */
 function builtinRoots() {
   const roaming = process.env.APPDATA || '';
   const home = os.homedir();
-  return [
+  const list = [
     { name: '标准 .minecraft', dir: path.join(roaming, '.minecraft') },
     { name: 'PCL2', dir: path.join(roaming, 'PCL') },
     { name: 'HMCL', dir: path.join(roaming, '.hmcl') },
@@ -62,38 +101,128 @@ function builtinRoots() {
     { name: 'Modrinth App', dir: path.join(roaming, 'com.modrinth.instances') },
     { name: 'MultiMC', dir: path.join(roaming, '.multimc', 'instances') },
     { name: 'CurseForge', dir: path.join(roaming, 'CurseForge', 'minecraft', 'Instances') },
-  ].filter(r => r.dir && fs.existsSync(r.dir))
-   .map(r => ({ ...r, builtin: true }));
+  ];
+  return dedupeRoots(list).filter(r => r.dir && fs.existsSync(r.dir))
+                         .map(r => ({ ...r, builtin: true }));
+}
+
+/* ---------------- 磁盘浅搜：找非系统盘上的 .minecraft ----------------
+   只认 %APPDATA% 是不够的：绝大多数玩家把 MC 装在 D/E 盘或 PCL 目录里，
+   只读 AppData 在别人电脑上表现就是"什么都扫不到"。
+   这里只走两层（盘根 → 一层，命中白名单才走第二层），开销可控。 */
+const DISK_SUB_HINT = ['games', 'game', '游戏', 'minecraft', 'mc', '我的世界',
+                       'pcl', 'pcl2', 'hmcl', 'prismlauncher', 'multimc',
+                       'curseforge', 'modrinth', '软件', '单机游戏'];
+
+function listDrives() {
+  const drives = [];
+  const homeRoot = path.parse(os.homedir()).root;      // 系统盘优先
+  if (homeRoot) { try { if (fs.existsSync(homeRoot)) drives.push(homeRoot); } catch {} }
+  for (let c = 67; c <= 90; c++) {                      // C..Z
+    // 必须是 "D:\" 这种带冒号的盘符。漏掉冒号拼成 "D\" 会让 existsSync 全返回 false，
+    // 表现为"磁盘浅搜一个都找不到"（踩过，别再犯）
+    const d = String.fromCharCode(c) + ':' + path.sep;
+    if (drives.indexOf(d) >= 0) continue;
+    try { if (fs.existsSync(d)) drives.push(d); } catch {}
+  }
+  return drives;
+}
+
+/* drivesOverride 供测试注入"假盘"，好模拟别人的电脑；不传就扫真盘 */
+function discoverRoots(drivesOverride) {
+  const out = [];
+  for (const drv of (drivesOverride || listDrives())) {
+    let lvl1 = [];
+    try { lvl1 = fs.readdirSync(drv, { withFileTypes: true }).filter(x => x.isDirectory()); }
+    catch { continue; }
+    for (const a of lvl1) {
+      const na = a.name.toLowerCase();
+      if (SKIP_DIRS.has(a.name) || na === 'appdata' || na === 'windows' || na === 'users') continue;
+      const pa = path.join(drv, a.name);
+      if (na === '.minecraft') { pushRoot(out, { name: a.name, dir: pa }); continue; }
+      if (DISK_SUB_HINT.indexOf(na) < 0) continue;
+      // 命中白名单后在里面递归找 .minecraft（最多再两层）。
+      // "D:\游戏\MC\.minecraft" 这种三层结构很常见，只走两层会漏。
+      scanForMinecraft(pa, 0, out);
+    }
+  }
+  return out.map(r => ({ ...r, discovered: true }));
+}
+
+function scanForMinecraft(dir, depth, out) {
+  if (depth > 2) return;
+  let lvl = [];
+  try { lvl = fs.readdirSync(dir, { withFileTypes: true }).filter(x => x.isDirectory()); }
+  catch { return; }
+  for (const b of lvl) {
+    if (SKIP_DIRS.has(b.name)) continue;
+    const pb = path.join(dir, b.name);
+    if (b.name.toLowerCase() === '.minecraft') { pushRoot(out, { name: b.name, dir: pb }); continue; }
+    scanForMinecraft(pb, depth + 1, out);
+  }
+}
+
+function pushRoot(arr, r) {
+  const key = path.normalize(r.dir).toLowerCase();
+  if (arr.some(x => path.normalize(x.dir).toLowerCase() === key)) return;
+  arr.push(r);
+}
+function dedupeRoots(list) {
+  const out = [];
+  for (const r of list) if (r && r.dir) pushRoot(out, r);
+  return out;
 }
 
 /* ---------------- 扫描：一个根目录下所有 crash-reports ----------------
-   认两种常见结构：
-     <root>/crash-reports/*.txt                     （单实例直挂）
-     <root>/versions/<实例>/crash-reports/*.txt     （PCL2/HMCL 多实例）
-     <root>/<实例>/crash-reports/*.txt              （MultiMC/Prism 实例目录）
+   旧实现只认"名字恰好等于 crash-reports 的直接子目录"，
+   导致 Prism / MultiMC / Modrinth / CurseForge 的实例目录全被漏掉
+   （容器下的子目录是实例名，不叫 crash-reports）。
+   现在改成递归找任意层级的 crash-reports，深度上限 3，并剪掉大目录。
 ------------------------------------------------------------------ */
 const CRASH_FILE = /^crash-.*\.txt$/i;
+const MAX_DEPTH = 3;
+const MAX_DIR_VISITS = 40000;                 // 大盘保护：目录访问计数上限
+const SKIP_DIRS = new Set([
+  'assets', 'libraries', 'resourcepacks', 'shaderpacks', 'saves', 'screenshots',
+  'logs', 'cache', 'node_modules', '.git', '$Recycle.Bin',
+  'System Volume Information', 'Windows', 'WinSxS', 'PerfLogs',
+  'Program Files', 'Program Files (x86)',
+]);
+const CONTAINER_NAMES = new Set(['versions', 'instances', 'instancefolder', '.minecraft']);
 
-function listCrashFiles(dir) {
-  const out = [];
+let _visits = 0;
+
+function findCrashDirs(root, depth, out) {
+  if (depth > MAX_DEPTH || _visits > MAX_DIR_VISITS) return;
   let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+  _visits++;
   for (const e of entries) {
     if (!e.isDirectory()) continue;
-    const sub = path.join(dir, e.name);
-    if (e.name === 'crash-reports') {
-      out.push(...readCrashDir(sub, e.name));
-    } else if (e.name === 'versions' || e.name === 'instances' || e.name === 'InstanceFolder') {
-      // 二级：多实例容器
-      let subs = [];
-      try { subs = fs.readdirSync(sub, { withFileTypes: true }).filter(x => x.isDirectory()); } catch {}
-      for (const s of subs) {
-        const cr = path.join(sub, s.name, 'crash-reports');
-        if (fs.existsSync(cr)) out.push(...readCrashDir(cr, s.name));
-      }
-    }
+    const name = e.name;
+    if (SKIP_DIRS.has(name)) continue;
+    const full = path.join(root, name);
+    if (name === 'crash-reports') { out.push(full); continue; }   // 命中就不再往下钻
+    findCrashDirs(full, depth + 1, out);
   }
+}
+
+/* 实例名 = crash-reports 的父目录名；若父目录是容器名（versions/.minecraft 等）再往上一层 */
+function instanceOf(crashDir) {
+  const parentDir = path.dirname(crashDir);
+  const parent = path.basename(parentDir);
+  if (CONTAINER_NAMES.has(parent.toLowerCase())) {
+    const gp = path.basename(path.dirname(parentDir));
+    return gp || parent;
+  }
+  return parent;
+}
+
+function listCrashFiles(dir) {
+  const dirs = [];
+  findCrashDirs(dir, 0, dirs);
+  const out = [];
+  for (const d of dirs) out.push(...readCrashDir(d, instanceOf(d)));
   return out;
 }
 
@@ -118,9 +247,37 @@ function readCrashDir(crashDir, instanceName) {
 }
 
 /* ---------------- 汇总：所有根目录 → 全部崩溃报告（按时间倒序） ---------------- */
-function scanAll() {
+/* ---------------- 环境探测层（新增） ----------------
+   把 env-probe 的结果转成扫描用的根目录。
+   注意这里传 skipDisk + persist:false：磁盘浅搜交给下面的 discoverRoots，
+   而且实时盯梢每 4 秒会调一次 scanAll，不能每次都落盘。          */
+function envRoots() {
+  try {
+    const r = envProbe.probe({
+      storeDir: app.getPath('userData'),
+      skipDisk: true,          // 避免和 discoverRoots 重复扫盘
+      persist: false,          // 只是查，不写
+    });
+    return r.envs.map(e => ({
+      name: e.launcherName + ' · ' + e.name,
+      dir: e.gameDir,
+      env: e.launcher,
+      fromEnv: true,
+    }));
+  } catch (e) { return []; }
+}
+
+function scanAll(drivesOverride) {
+  _visits = 0;                                   // 每次扫描重置大盘保护计数
   const cfg = readCfg();
-  const roots = [...builtinRoots(), ...(cfg.roots || []).filter(r => r.dir && fs.existsSync(r.dir))];
+  const custom = (cfg.roots || []).filter(r => r.dir && fs.existsSync(r.dir))
+                                  .map(r => ({ ...r, custom: true }));
+  const roots = dedupeRoots([
+    ...builtinRoots(),
+    ...custom,
+    ...envRoots(),                               // 新增：环境探测层（含上次保存的路径）
+    ...discoverRoots(drivesOverride),
+  ]);
   const seen = new Set();
   const all = [];
   const perRoot = [];
@@ -135,7 +292,7 @@ function scanAll() {
     perRoot.push({ ...r, count: found.length });
   }
   all.sort((a, b) => b.mtime - a.mtime);
-  return { reports: all, roots: perRoot };
+  return { reports: all, roots: perRoot, scannedDirs: roots.length };
 }
 
 /* ---------------- 读一份报告的内容 ---------------- */
@@ -233,6 +390,13 @@ function createWindow() {
           "t.push('scanH='+Math.round((document.getElementById('scan')||{getBoundingClientRect:function(){return{height:-1}}}).getBoundingClientRect().height));" +
           "t.push('DIVINE_ON='+(typeof DIVINE_ON!=='undefined'?DIVINE_ON:'u'));" +
           "t.push('LAST='+(typeof LAST_RESULT!=='undefined'?(LAST_RESULT?'set':'null'):'u'));" +
+          /* 0.9.11 报告生命周期 */
+          "t.push('SOLVED='+((typeof SOLVED!=='undefined'?SOLVED.allCount:'u')+'/'+((typeof SOLVED!=='undefined'?SOLVED.solvedCount:'u'))));" +
+          "t.push('srcTag='+((document.getElementById('srcTag')||{}).textContent));" +
+          "t.push('hInst='+((document.getElementById('hInst')||{}).textContent));" +
+          "t.push('btnGo='+((document.getElementById('btnGo')||{}).disabled===true?'disabled':'enabled'));" +
+          "t.push('btnSolved='+(document.getElementById('btnSolved')?'present':'absent'));" +
+          "t.push('undoLi='+document.querySelectorAll('#srcs li.undo').length);" +
           "return t.join(' | ');})()";
         win.webContents.executeJavaScript(probe)
           .then(r => { try { require('fs').writeFileSync(dumpPath, 'PROBE: ' + r + '\n'); } catch (e) {} })
@@ -264,7 +428,45 @@ app.on('window-all-closed', () => app.quit());
 // 版本号：界面右下角显示，用来确认跑的是哪一版
 ipcMain.handle('ver', () => app.getVersion());
 
-ipcMain.handle('scan', () => scanAll());
+/* scanAll() 保持"盘上有什么就返回什么"的纯净语义（回归测试直接调它，别改）。
+   已解决的过滤只在这一层做，界面看到的就是"还有哪些没处理"。 */
+ipcMain.handle('scan', () => {
+  const r = scanAll();
+  const f = filterSolved(r.reports);
+  return {
+    reports: f.reports,
+    roots: r.roots,
+    scannedDirs: r.scannedDirs,
+    allCount: r.reports.length,      // 盘上总份数（含已解决）
+    solvedCount: f.solvedCount,      // 本次被"已解决"挡掉的数量
+  };
+});
+
+/* 标记为已解决：存指纹 + 便于回看的文件名/实例/时间 */
+ipcMain.handle('solved-add', (_e, f) => {
+  if (!f || !f.path) return { ok: false, error: '缺少 path' };
+  const j = readSolved();
+  const fp = fpOf(f);
+  if (!j.list.some(x => x.fp === fp)) {
+    j.list.push({
+      fp, path: f.path,
+      file: f.file || path.basename(f.path),
+      instance: f.instance || '',
+      at: Date.now(),
+    });
+    writeSolved(j);
+  }
+  return { ok: true, total: j.list.length };
+});
+
+/* 撤销：把已解决清单整个清空（用户点错了 / 想重新看老报告） */
+ipcMain.handle('solved-clear', () => {
+  const n = readSolved().list.length;
+  writeSolved({ list: [] });
+  return { ok: true, cleared: n };
+});
+
+ipcMain.handle('solved-list', () => readSolved().list);
 
 ipcMain.handle('read', (_e, p) => {
   if (!p || typeof p !== 'string') return { ok: false, error: '路径无效' };
@@ -357,3 +559,52 @@ ipcMain.handle('pick-root', async () => {
 
 // 当前配置
 ipcMain.handle('config', () => ({ roots: readCfg().roots || [] }));
+
+/* ---- 环境探测层 IPC（新增层，诊断核心不受影响） ---- */
+
+/* 完整探测一次：官方 / PCL2 / HMCL / MultiMC·Prism / 自定义路径，并落盘 */
+ipcMain.handle('probe-env', () => {
+  try {
+    return envProbe.probe({ storeDir: app.getPath('userData') });
+  } catch (e) {
+    return { found: false, envs: [], saved: 0, scannedDrives: 0, error: String(e.message || e) };
+  }
+});
+
+/* 找不到时手动选一个目录：校验 + 存下来，下次自动用 */
+ipcMain.handle('env-pick', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 Minecraft 游戏目录（含 versions / saves 的那一层）',
+    properties: ['openDirectory'],
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+  const res = envProbe.addManual(app.getPath('userData'), r.filePaths[0]);
+  return res;
+});
+
+/* 移除某个已保存的目录 */
+ipcMain.handle('env-forget', (_e, dir) => {
+  try { return { ok: true, left: envProbe.forget(app.getPath('userData'), dir) }; }
+  catch (e) { return { ok: false, error: String(e.message || e) }; }
+});
+
+/* GFDL 1.3 要求：使用受该协议保护的文档时，必须随附一份完整的协议全文。
+   卦库语料源自 crashmc.com（GlobeMC / 河豚分析，GFDL 1.3），
+   所以协议正文必须打进包里、并且在应用内可直接查看，不能只放一行"来源"。 */
+ipcMain.handle('license-text', () => {
+  try {
+    return fs.readFileSync(path.join(__dirname, 'assets', 'GFDL-1.3.txt'), 'utf8');
+  } catch (e) {
+    return '';
+  }
+});
+
+/* ---------------- 测试出口 ----------------
+   扫描是"在别人电脑上什么都找不到"的头号嫌疑，必须能单测。
+   这里把真函数交出去，测试直接用，不复制逻辑。 */
+module.exports = {
+  scanAll, listCrashFiles, findCrashDirs, instanceOf,
+  builtinRoots, discoverRoots, listDrives, readCfg,
+  /* 报告生命周期（0.9.11）：已解决清单 */
+  fpOf, filterSolved, readSolved, writeSolved, solvedPath,
+};
