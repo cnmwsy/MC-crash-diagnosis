@@ -154,13 +154,23 @@ function pushEnv(out, launcher, launcherName, dir, gameDir, how, saved) {
   const key = path.normalize(gd).toLowerCase();
   if (!key) return;
   if (out.some(x => x.key === key)) return;
+  /* 实例名不能直接用 basename(gameDir)：
+     第三方启动器（Prism/MultiMC/PCL2）的 gameDir 普遍是 `<实例名>/.minecraft`，
+     basename 恒为 ".minecraft"——所有实例都叫同一个名字，
+     玩家根本分不清看到的是哪个实例（test-hostile 就是这么失败的）。
+     规则：末段是 .minecraft 时取它的上级目录名；否则就用末段。 */
+  const segs = path.normalize(gd).split(/[\\/]+/).filter(Boolean);
+  const last = segs[segs.length - 1] || '';
+  const instName = (last.toLowerCase() === '.minecraft' && segs.length > 1)
+    ? segs[segs.length - 2]
+    : (last || launcherName);
   out.push({
     key,
     dir: String(dir),
     gameDir: gd,
     launcher,
     launcherName,
-    name: path.basename(gd) || launcherName,
+    name: instName,
     how: how || 'default',        // default / under / instance / disk / manual / saved
     score: gameScore(gd),
     versions: countVersions(gd),
