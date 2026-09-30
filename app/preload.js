@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('guaguo', {
   locateMod: (a)     => ipcRenderer.invoke('locate-mod', a),
   /* 四路输入之二：读 latest.log（只回尾部 512KB） */
   latestLog: (a)     => ipcRenderer.invoke('latest-log', a),
+  debugLog:  (a)     => ipcRenderer.invoke('debug-log', a),
   /* 取错误行附近片段，界面里高亮那一行 */
   snippet:   (a)     => ipcRenderer.invoke('snippet', a),
   /* 用系统默认程序打开文件 */

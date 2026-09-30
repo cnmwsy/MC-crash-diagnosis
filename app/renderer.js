@@ -4,6 +4,10 @@
    诊断内核沿用 gua.json 的 28 卦关键词匹配，只换呈现
    ============================================================ */
 const $ = s => document.querySelector(s);
+/* 拼一个"像 crash-report 路径、但其实指向 logs 的兄弟目录"的假路径。
+   主进程的 latest-log / debug-log 都按 <报告所在目录>/../logs 去找，
+   所以传 <实例>/crash-reports/x.txt 就能定位到 <实例>/logs/。 */
+const pathJoinLogs = instDir => String(instDir).replace(/[\\/]+$/, '') + '\\crash-reports\\_none.txt';
 
 /* 全局错误捕获：启动链是 await 链，中间任何一处抛异常都会静默卡死，
    光看界面只知道"没反应"，不知道卡在哪。把错误攒起来供排查。 */
@@ -23,6 +27,7 @@ let SCAN_INFO = { scannedDirs:0, roots:[] };
 /* 已处理台账：allCount = 盘上总份数（含已处理），solvedCount = 被标记为已处理挡掉的 */
 let SOLVED = { allCount:0, solvedCount:0 };
 let lastReport = '', lastLog = '';
+let DEBUG_TL = null;      // debug.log 提取出的崩溃时间线（降级链第三级）
 
 /* 距今多久 —— 崩溃报告是历史档案，不标时间用户会以为"现在还在崩" */
 const agoOf = ms => {
@@ -190,7 +195,10 @@ async function refresh(){
     $("#btnGo").disabled = false;
   }else{
     CURRENT = null;
-    $("#btnGo").disabled = true;
+    /* 降级链：没有 crash-report 时按钮**不能**灰掉。
+       否则玩家会卡在"没崩溃记录 → 点不动 → 以为软件坏了"——
+       而 debug.log 里往往还留着这次的现场。真正无解要在点下去之后才说。 */
+    $("#btnGo").disabled = false;
   }
   renderSources();
   const inst = CURRENT ? (CURRENT.instance || "") : (OVERRIDE ? OVERRIDE.instance : "");
@@ -312,10 +320,30 @@ async function renderSources(){
   rows.push({ ok: !!logInfo.ok, name:"latest.log",
                st: logInfo.ok ? fmtSize(logInfo.size) + (logInfo.tail ? " (仅尾部)" : "") : "该实例无此文件" });
 
-  // 3) Mod 列表 —— 扫描阶段才知道，先显示"待扫描"
+  /* 3) debug.log —— 降级链第三级。
+     没有 crash-report、也没有 latest.log 时，靠它仍然能给出有限诊断。
+     玩家不一定有 crash-reports/：OOM 被 kill、卡死强杀、native 层闪退都常见。
+     位置不依赖 CURRENT，因为此时 CURRENT 可能就是空的。 */
+  let dbgInfo = { ok:false };
+  if(!logInfo.ok){
+    const rp = (CURRENT && CURRENT.path) || ((SCAN_INFO.roots||[])[0]
+            ? pathJoinLogs(SCAN_INFO.roots[0].dir) : null);
+    if(rp){
+      try{ dbgInfo = await window.guaguo.debugLog({ reportPath: rp }); }catch(e){}
+    }
+  }
+  DEBUG_TL = dbgInfo.ok ? (dbgInfo.timeline || null) : null;
+  rows.push({ ok: !!(dbgInfo.ok && DEBUG_TL && DEBUG_TL.found),
+              warn: !!(dbgInfo.ok && DEBUG_TL && !DEBUG_TL.found),
+              name:"debug.log",
+              st: dbgInfo.ok
+                 ? (DEBUG_TL && DEBUG_TL.found ? "已提取崩溃时间线" : "日志里没找到异常")
+                 : (hasRep || logInfo.ok ? "未启用" : "该实例无此文件") });
+
+  // 4) Mod 列表 —— 扫描阶段才知道，先显示"待扫描"
   rows.push({ ok: false, wait:true, name:"Mod 列表", st:"分析时扫描" });
 
-  // 4) 崩溃截图（辅助）
+  // 5) 崩溃截图（辅助）
   rows.push({ ok: !!SHOT, name:"崩溃截图（辅助）", st: SHOT ? "已上传" : "未上传" });
 
   // 5) 已处理 —— 有就显示，点一下可全部撤销（标记错了要能拿回来）
@@ -476,7 +504,14 @@ function dlog(text, kind){
 }
 
 async function analyze(hold){
-  if(!CURRENT && !OVERRIDE) return toast("没有可分析的崩溃记录");
+  if(!CURRENT && !OVERRIDE){
+    /* 没有 crash-report 也不等于无解——降级链还能靠 debug.log。
+       但 debug.log 必须有一个**实例目录**才能定位。
+       refresh() 已经把扫到的游戏目录放在 SCAN_INFO.roots 里了，这里直接用。 */
+    const inst = (SCAN_INFO.roots || [])[0];
+    if(!inst || !inst.dir) return toast("没有找到崩溃记录，也没有可用的游戏目录");
+    CURRENT = { path: pathJoinLogs(inst.dir), instance: inst.name, file: '', mtime: 0, size: 0, noCrash: true };
+  }
   clearResult(); enterScan(); buildScanUI();
   await sleep(120);
 
@@ -501,7 +536,7 @@ async function analyze(hold){
 
   let content = "", f = null;
   if(OVERRIDE){ content = OVERRIDE.content; f = OVERRIDE; }
-  else{
+  else if(CURRENT){
     const res = await window.guaguo.read(CURRENT.path);
     content = res.ok ? res.content : ""; f = CURRENT;
   }
@@ -515,7 +550,20 @@ async function analyze(hold){
     if(lastLog) dlog("已读取 latest.log（" + fmtSize(lastLog.length) + "，仅取尾部）","ok");
     else dlog("该实例没有 latest.log，跳过","warn");
   }else{
-    dlog("读取崩溃日志失败","warn");
+    /* 降级链：没有 crash-report 并不等于无解。
+       用 debug.log 的时间线顶上——至少能告诉玩家"最后死在哪一行"。 */
+    dlog("这个实例没有 crash-report","warn");
+    if(DEBUG_TL && DEBUG_TL.found){
+      dlog("改用 debug.log：已提取崩溃时间线", "ok");
+      dlog("最后致命异常（第 " + DEBUG_TL.fatalLineNo + " 行）：" +
+           (DEBUG_TL.fatalLine||"").trim().slice(0, 70), "ok");
+      if(DEBUG_TL.causedBy && DEBUG_TL.causedBy.length)
+        dlog("因果链 " + DEBUG_TL.causedBy.length + " 层，起始：" +
+             (DEBUG_TL.causedBy[0].line||"").trim().slice(0, 60), "ok");
+      content = (DEBUG_TL.context||[]).join("\n");   // 让下游诊断有东西可匹配
+    }else if(DEBUG_TL){
+      dlog("debug.log 里也没找到异常 —— 这次可能不是崩溃，而是卡死/闪退","warn");
+    }
   }
   setPct(48); markStage(1, content ? "done" : "warn");
 

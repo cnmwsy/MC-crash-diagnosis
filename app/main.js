@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const modLocator = require('./mod-locator');
+const debugTimeline = require('./debug-timeline');
 /* 新增的一层：只负责"MC 装在哪"（官方/PCL2/HMCL/MultiMC·Prism/自定义/手动）。
    它不参与任何诊断判断，也不碰卦库 —— 诊断核心与算卦模块都不受影响。 */
 const envProbe = require('./env-probe');
@@ -492,6 +493,36 @@ ipcMain.handle('latest-log', (_e, a) => {
       fs.readSync(fd, buf, 0, len, st.size - len);
       return { ok: true, content: buf.toString('utf8'), size: st.size, tail: st.size > TAIL };
     } finally { fs.closeSync(fd); }
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+/* ---------------- debug.log：降级链第三级 ----------------
+   没有 crash-report 时，latest.log 之后还能靠它。
+   它比 latest.log 大几十倍，所以**不能整读**：只取尾部一段喂给纯函数做时间线提取。
+   判定逻辑全在 debug-timeline.js（纯函数、可单测），这里只负责安全地把文件尾巴取出来。 */
+const DEBUG_TAIL = 8 * 1024 * 1024;              // 8MB 尾巴，够覆盖一次崩溃现场
+ipcMain.handle('debug-log', (_e, a) => {
+  const reportPath = a && a.reportPath;
+  if (!reportPath || typeof reportPath !== 'string') return { ok: false, error: '缺少 reportPath' };
+  const dir = path.resolve(path.dirname(reportPath), '..', 'logs');
+  const p = path.join(dir, 'debug.log');
+  try {
+    const st = fs.statSync(p);
+    if (!st.isFile()) return { ok: false, error: 'debug.log 不是文件' };
+    const fd = fs.openSync(p, 'r');
+    let text;
+    let truncated = false;
+    try {
+      const len = Math.min(st.size, DEBUG_TAIL);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, st.size - len);
+      truncated = st.size > len;
+      text = buf.toString('utf8');
+    } finally { fs.closeSync(fd); }
+    const tl = debugTimeline.extractTimeline(text, { truncated });
+    return { ok: true, size: st.size, truncated: truncated || tl.truncated, timeline: tl };
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
