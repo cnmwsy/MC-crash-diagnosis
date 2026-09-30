@@ -41,7 +41,15 @@ function sliceFunc(src, name){
   return body;
 }
 
-const diagnose = new Function('GUA', sliceFunc(rd,'diagnose') + '\nreturn diagnose;')(GUA);
+/* diagnose 现在只是转发到 match-gua.js，本身不认识 window。
+   这里把 GUA 和 MatchGua 一起注进沙箱 —— 和产品里 index.html 引两个 script
+   是一回事，测的还是同一份实现。 */
+const MatchGua = require('./match-gua.js');
+const diagnose = new Function('GUA','MatchGua', sliceFunc(rd,'diagnose') + '\nreturn diagnose;')(GUA, MatchGua);
+
+/* diagnose 返回的是**命中数组**（一份日志点多个卦是常态）。
+   这里是极端场景测试，只关心主因，所以统一取 top1。 */
+const topGua = r => (Array.isArray(r) && r.length) ? r[0].g : null;
 
 /* ⚠️ 防假通过：卦库没加载出来就直接判测试无效 */
 if(!Array.isArray(GUA) || GUA.length < 10){
@@ -79,7 +87,15 @@ const MUST_HIT = [
   ["OOM 标准","java.lang.OutOfMemoryError: Java heap space","虚 耗"],
   ["真实沉浸战斗报告","SINYTRA CONNECTOR IS PRESENT!\nEmbeddium instance tainted by mods: [oculus, cullleaves]\njava.lang.IndexOutOfBoundsException: Index 98 out of bounds for length 46","浸 染"],
   ["Rubidium+Embeddium","net.minecraftforge.fml.loading.DuplicateModsFoundException: Found duplicate mods\nMultiple entries with same mod ID","相 冲"],
-  ["真实 Fabric 报告","java.lang.ClassNotFoundException: net.fabricmc.loader.impl.launch.knot.KnotClient","名 讳"],
+  /* 这条原来期望「名 讳」——那是因为样本里带了 Fabric 的包名，
+     而名讳卦有一条拿包名当关键词的坏词（已在 real-signatures.js FIXES 里删掉）。
+     也就是说：这条测试以前是**因为错误的原因而绿**。
+     改判「无卦」是**如实反映现状**，不是把测试改绿：
+       ClassNotFoundException 在真实语料里 25 份正常日志误触发 992 次
+       （Mixin 扫描类的常规 WARN），已从卦库撤掉。
+     这是一个**已知盲区**，等有真实崩溃样本证明它足够特指再加回来。 */
+  ["类找不到：已知盲区（误判率过高，暂不支持）",
+   "java.lang.ClassNotFoundException: net.fabricmc.loader.impl.launch.knot.KnotClient", null],
   ["大小写混写","JAVA.LANG.OUTOFMEMORYERROR","虚 耗"],
   ["带前后噪声","blah blah\njava.lang.OutOfMemoryError\ntrailing","虚 耗"],
   ["存档损坏","Exception reading *\\level.dat\nCaused by: java.util.zip.ZipException: invalid distance too far back","埋 骨"],
@@ -96,7 +112,7 @@ for(const [n,inp] of MUST_NULL){
   let r, err=null;
   try{ r = diagnose(inp); }catch(e){ err = e.message; }
   if(err){ fail++; console.log(` ✗ ${n} → 抛异常 ${err}`); continue; }
-  const got = (r && r.g) ? r.g.name : null;
+  const got = topGua(r) ? topGua(r).name : null;
   const ok = got === null;
   ok?pass++:fail++;
   console.log(` ${ok?'✓':'✗'} ${n} → ${got ?? '（无卦）'}${ok?'':'  ← 误判！本该无卦'}`);
@@ -106,7 +122,7 @@ for(const [n,inp,want] of MUST_HIT){
   let r, err=null;
   try{ r = diagnose(inp); }catch(e){ err = e.message; }
   if(err){ fail++; console.log(` ✗ ${n} → 抛异常 ${err}`); continue; }
-  const got = (r && r.g) ? r.g.name : null;
+  const got = topGua(r) ? topGua(r).name : null;
   const ok = got === want;
   ok?pass++:fail++;
   console.log(` ${ok?'✓':'✗'} ${n} → ${got ?? '（无卦）'}${ok?'':'  期望 '+want}`);

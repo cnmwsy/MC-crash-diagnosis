@@ -592,10 +592,13 @@ async function analyze(hold){
   markStage(3,"doing"); dlog("检索故障模块…","doing");
   setPct(76); await sleep(460);
 
-  const hit = diagnose(content);
+  const hits = diagnose(content);
+  const hit  = hits && hits.length ? hits[0] : null;   // 主因
+  const also = hits ? hits.slice(1) : [];              // 同时命中的其它成因
   const cul = findCulprit(content);
   if(hit) dlog("匹配到错误类型：" + (hit.g.en||hit.g.name) + "","ok");
   else     dlog("未匹配到已知错误类型","warn");
+  if(also.length) dlog("同时命中 " + also.length + " 类相关特征：" + also.map(h=>h.g.name.trim()).join("、"),"ok");
   if(cul){
     dlog("点名模块：" + (cul.name || cul.id), "ok");
     let located = null;
@@ -616,17 +619,17 @@ async function analyze(hold){
   /* ── 阶段 5：生成修复方案 ── */
   markStage(4,"doing"); dlog("汇总修复步骤…","doing");
   setPct(96); await sleep(400);
-  const plan = buildPlan(hit, cul);
+  const plan = buildPlan(hit, cul, also);
   plan.forEach((s,i) => dlog("方案 " + (i+1) + "：" + s.slice(0,42), "ok"));
   dlog("诊断完成","ok");
   setPct(100); await sleep(340);
   $("#power").classList.remove("live");
   markStage(4,"done");
   await sleep(260);
-  LAST_RESULT = { hit, cul, f, plan };
+  LAST_RESULT = { hit, also, cul, f, plan };
   /* 推演模式下先按住结果，等方块人演完再放出来 */
   if(hold) return;
-  renderResult(hit, cul, f, plan);
+  renderResult(hit, cul, f, plan, also);
 }
 
 let LAST_RESULT = null;
@@ -649,8 +652,8 @@ async function analyzeFlow(){
   }
   DIVINE_ON = false;
   if(LAST_RESULT){
-    const { hit, cul, f, plan } = LAST_RESULT;
-    renderResult(hit, cul, f, plan);
+    const { hit, also, cul, f, plan } = LAST_RESULT;
+    renderResult(hit, cul, f, plan, also);
   }
 }
 let DIVINE_ON = false;
@@ -666,10 +669,16 @@ function parseModList(text){
   return out;
 }
 
-function buildPlan(hit, cul){
+function buildPlan(hit, cul, also){
   const steps = [];
   if(cul) steps.push("先把 " + (cul.name || cul.id) + " 移出 mods 文件夹，一次只动这一个");
   if(hit) steps.push(...hit.g.steps);
+  /* 同时命中其它成因时，先解决主因再回头看——顺序错了会来回折腾 */
+  if(also && also.length){
+    const names = also.map(h => h.g.name.trim()).join("、");
+    steps.push("这份报告同时命中了「" + names + "」的特征。先按上面的步骤处理，" +
+               "如果还在崩，再回来对着这几类逐个排查");
+  }
   if(!hit && !cul) steps.push("这份报告里没有可识别的错误特征，换一份崩溃记录再试");
   return steps;
 }
@@ -998,7 +1007,7 @@ function showGuaCard(c){
 
 
 
-function renderResult(hit, cul, f, plan){
+function renderResult(hit, cul, f, plan, also){
   const el = $("#resBody");
   const tier = hit ? tierOf(hit.g) : TIER.common;
   const en   = hit ? (hit.g.en || tier.en) : "NO MATCH";
@@ -1017,6 +1026,14 @@ function renderResult(hit, cul, f, plan){
   rows.push(`<div class="mini-row"><span class="k">错误类型</span>
     <span class="v"><span class="badge ${tier.cls}"><b>${tier.name}</b><span>${tier.en}</span></span>
     <span class="cn" style="display:block;margin-top:5px">${esc(cn)}</span></span></div>`);
+  /* 同时命中其它成因。藏起来会让玩家以为只有一个原因，改完主因还在崩就不知道该看哪。 */
+  if(also && also.length){
+    rows.push(`<div class="mini-row"><span class="k">同时命中</span>
+      <span class="v"><span style="color:var(--txt-faint);font-size:11px;line-height:1.5">${
+        also.map(h => esc(h.g.name.trim()) + `<span style="font-family:var(--mono);font-size:10px;color:var(--txt-faint)"> ${esc(h.g.en||'')}</span> · 命中 ${h.m.length} 条特征`).join("<br>")
+      }</span>
+      <span style="display:block;margin-top:4px;color:var(--txt-faint);font-size:10.5px">先按上面主因处理，没解决再逐个排查</span></span></div>`);
+  }
   rows.push(`<div class="mini-row"><span class="k">Mod 名称</span><span class="v cn">${
     cul ? esc(cul.name || cul.id) + (cul.id && cul.name ? `<span style="color:var(--txt-faint);font-family:var(--mono);font-size:10.5px;display:block;margin-top:2px">${esc(cul.id)}</span>` : '')
        : '未点名具体模块'}</span></div>`);
@@ -1142,18 +1159,21 @@ function findEvidenceLine(text, cul){
   return { n:0 };
 }
 
-/* ═══════════════ 诊断内核（沿用 28 卦关键词匹配） ═══════════════ */
+/* ═══════════════ 诊断内核（28 卦关键词匹配，实现在 match-gua.js） ═══════════════
+   ⚠️ 这里**只做转发**，不自己写匹配逻辑。
+      renderer 开了 contextIsolation 不能 require，只能把 match-gua.js 当普通
+      <script> 引进来；测试那边是 require 同一份文件。
+      这样测试跑的就是产品真正在用的那段代码 —— 以前"测试里复刻一份"的写法
+      必然漂移，测试全绿也不代表真机全绿。
+
+   返回值：命中数组（按强度降序），不是单个。
+      一份日志同时点多个卦是常态（缺前置必然连带加载器异常），
+      只给 top1 会让玩家以为只有一种原因。 */
 function diagnose(text){
-  const low = (text||"").toLowerCase();
-  if(low.length < 8) return null;
-  const hits = [];
-  for(const g of GUA){
-    const m = g.kw.filter(k => low.includes(k.toLowerCase()));
-    if(m.length) hits.push({ g, m });
-  }
-  if(!hits.length) return null;
-  hits.sort((a,b) => b.m.length - a.m.length);
-  return hits[0];
+  /* 裸标识符而不是 window.MatchGua：match-gua.js 是普通 <script>，
+     挂的是全局；而 test-extreme.js 用 new Function 把它当参数注进沙箱，
+     那里没有 window。typeof 对未声明标识符不抛错，两边都安全。 */
+  return (typeof MatchGua !== 'undefined') ? MatchGua.diagnose(text, GUA) : null;
 }
 
 /* 点名模块：只认三种硬证据，宁可点不出也不乱点名 */

@@ -8,7 +8,10 @@
       "java.lang.OutOfMemoryError",
       "Could not reserve enough space",
       "1048576KB object heap",
-      "Java heap space"
+      "Java heap space",
+      "GC overhead limit exceeded",
+      "unable to create native thread",
+      "Requested array size exceeds VM limit"
     ],
     "title": "内存耗尽，撑不住这方世界",
     "txt": "游戏要的内存超过了你给它的额度。多半不是游戏本身的问题，是你给得太少，或者别的程序抢了太多。",
@@ -99,7 +102,12 @@
       "Mod requires",
       "ModSortingException",
       "ModResolutionException",
-      "Missing mandatory dependencies"
+      "Missing mandatory dependencies",
+      "MissingModsException",
+      "Missing Mods:",
+      "mods are missing, or you have the wrong versions installed",
+      "net.fabricmc.loader.impl.FormattedException",
+      "but none was found!"
     ],
     "title": "缺了脚下的那一环",
     "txt": "某个模组依赖另一个模组，而那个没装、或版本对不上。加载器之间靠依赖串起来，链子断一节整条都动不了。",
@@ -122,7 +130,10 @@
       "mixin apply",
       "InvalidInjectionException",
       "Critical injection failure",
-      "MixinTransformerError"
+      "MixinTransformerError",
+      "MixinApplyError",
+      "InvalidMixinException",
+      "could not find any targets matching"
     ],
     "title": "注入失败，模组进不了门",
     "txt": "Mixin（混入）是把代码塞进原版游戏的手法，对版本极其敏感。加载器或游戏版本一变，注入点就对不上了。",
@@ -148,7 +159,10 @@
       "OpenJ9 is incompatible",
       "Corrupted class file",
       "has been compiled by a more recent version",
-      "Open J9 is not supported"
+      "Open J9 is not supported",
+      "Unsupported major.minor version",
+      "is not supported by this version",
+      "ClassMetadataNotFoundException"
     ],
     "title": "Java 版本对不上",
     "txt": "游戏要一个 Java 版本，机器上跑着另一个。1.16 及以下用 Java 8，1.17 以后要 Java 17 以上。OpenJ9 基本不兼容。",
@@ -173,7 +187,12 @@
       "level.dat",
       "Corrupted world",
       "Corrupt region file",
-      "Corrupted region file"
+      "Corrupted region file",
+      "Failed to read NBT",
+      "Invalid NBT",
+      "NBTTagEnd",
+      "Compressed tag is malformed",
+      "Could not read NBT tag"
     ],
     "title": "存档骨架已碎",
     "txt": "存档数据读不出来了，通常是断电/强退/磁盘异常所致。地图本身多半还在，坏的是索引。",
@@ -198,7 +217,14 @@
       "Pixel format not accelerated",
       "does not appear to support OpenGL",
       "earlyWindowSkipGLVersions",
-      "OpenGL error"
+      "OpenGL error",
+      "No OpenGL context found in the current thread",
+      "LWJGLException",
+      "GLFW error 65542",
+      "OpenGL context creation failed",
+      "org.lwjgl.opengl.Display.create",
+      "glfwError",
+      "GL_INVALID_ENUM"
     ],
     "title": "显卡或显存顶不住",
     "txt": "驱动太旧，或材质包/光影开太狠把显存撑爆了。画面类问题多半出在这儿。",
@@ -209,7 +235,12 @@
     ],
     "bz": "li",
     "sev": "critical",
-    "en": "GRAPHICS"
+    "en": "GRAPHICS",
+    "exclude": [
+      "GL_DEBUG_SEVERITY_NOTIFICATION",
+      "GL_DEBUG_SEVERITY_LOW",
+      "GlDebug/]: OpenGL debug message"
+    ]
   },
   {
     "name": "名 讳",
@@ -217,7 +248,6 @@
     "stars": "████",
     "po": "名中有忌，路便不通",
     "kw": [
-      "net.fabricmc.loader.impl.launch.knot.KnotClient",
       "Non [a-z0-9_.-] character in namespace",
       "Invalid paths argument, contained no existing paths",
       ".DS_Store"
@@ -443,7 +473,8 @@
     "kw": [
       "Extracted mod jars found, loading will NOT continue",
       "The directories below appear to be extracted jar files",
-      "Extracted mod jars found"
+      "Extracted mod jars found",
+      "InvalidPathsException"
     ],
     "title": "有人把模组从 jar 解压成了文件夹",
     "txt": "mods 目录里出现了和 jar 同名的文件夹。游戏只认 jar，解压出来的文件夹它会当成一个非法模组，于是直接拒绝启动。这是新手自己整理模组时最常犯的。",
@@ -594,7 +625,13 @@
     "cat": "加载器",
     "po": "两器并用，两败俱伤",
     "kw": [
-      "ModLauncher is not available"
+      "ModLauncher is not available",
+      "ModLoadingException",
+      "LoadingErrorsFound",
+      "FMLModLoadingException",
+      "LoaderExceptionModCrash",
+      "Mod loading error has occurred",
+      "Coremods are present but unloadable"
     ],
     "title": "Forge 和 Fabric 的模组混装了",
     "txt": "两个加载器的模组放在同一个 mods 文件夹里。装的时候按哪个加载器起的很关键，混了必炸。",
