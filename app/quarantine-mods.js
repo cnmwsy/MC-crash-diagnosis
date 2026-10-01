@@ -90,16 +90,23 @@ function quarantine(modsDir, files, opt) {
 
 /**
  * 把隔离夹里的 jar 搬回 mods
+ * @param {string} dir 隔离夹
+ * @param {string} modsDir
+ * @param {string[]} only 只还原这几个（省略 = 全还原）。
+ *        "万一隔离错了"最常见的情况是**错了一两个**，全还原等于把对的也弄没了，
+ *        所以这里支持挑着还原。
  * @returns {{ok:boolean, back:string[], fail:string[], cleaned?:boolean, left?:number, error?:string}}
  */
-function restore(dir, modsDir) {
+function restore(dir, modsDir, only) {
   const back = [], fail = [];
   if (!dir || !fs.existsSync(dir)) return { ok: false, error: '隔离夹已经不在了', back, fail };
   if (!modsDir || !fs.existsSync(modsDir)) {
     return { ok: false, error: 'mods 目录不存在，没法往回搬：' + (modsDir || '(没给路径)'), back, fail };
   }
+  const want = Array.isArray(only) && only.length ? new Set(only) : null;
   try {
     fs.readdirSync(dir).filter(x => /\.jar(\.disabled)?$/i.test(x)).forEach(f => {
+      if (want && !want.has(f)) return;                        // 挑着还原
       const src = path.join(dir, f), dst = path.join(modsDir, f);
       try {
         if (fs.existsSync(dst)) { fail.push(f + '（mods 里已经有同名文件，没覆盖）'); return; }
@@ -109,7 +116,7 @@ function restore(dir, modsDir) {
     });
 
     /* 全搬回去了就把空夹清掉，免得留个空壳让人以为还有问题。
-       搬不回去（同名占用）就保持原样，一个都不能少。 */
+       还剩东西（挑着还原 / 同名占用）就保持原样，一个都不能少。 */
     let rest = [];
     try { rest = fs.readdirSync(dir).filter(x => /\.jar(\.disabled)?$/i.test(x)); } catch (e) {}
     let cleaned = false;
@@ -132,4 +139,44 @@ function inspect(dir) {
   return { dir, count: files.length, files };
 }
 
-module.exports = { quarantine, restore, inspect, quarantineDirOf, QUARANTINE_DIR, README_NAME };
+/**
+ * 扫一遍游戏根目录，把**所有**还留着的隔离夹找出来。
+ * ⚠️ 为什么必须有这个：还原按钮原来挂在渲染进程的内存变量上，
+ *    关掉 App、或者去分析别的报告，按钮就没了 —— 而文件还在盘上。
+ *    隔离是持久的，还原入口也必须是持久的，不能靠"这次会话还记得"。
+ * @param {string} root 含 versions/ 的那一层
+ */
+function findQuarantines(root) {
+  const out = [];
+  let versDir = null;
+  let versions = [];
+  try { versions = fs.readdirSync(root, { withFileTypes: true }); } catch (e) { return out; }
+  for (const d of versions) {
+    if (!d.isDirectory()) continue;
+    if (d.name !== 'versions') continue;
+    versDir = path.join(root, d.name);
+  }
+  if (!versDir) return out;
+  let insts = [];
+  try { insts = fs.readdirSync(versDir, { withFileTypes: true }); } catch (e) { return out; }
+  for (const inst of insts) {
+    if (!inst.isDirectory()) continue;
+    const qdir = path.join(versDir, inst.name, QUARANTINE_DIR);
+    const info = inspect(qdir);
+    if (!info || !info.count) continue;             // 空的/不存在的都不算
+    /* 把当初写的原因读出来，一并带回给界面 */
+    let reasons = [], movedAt = null;
+    try {
+      const txt = fs.readFileSync(path.join(qdir, README_NAME), 'utf8');
+      movedAt = (txt.match(/移出时间：(.+)/) || [])[1] || null;
+      reasons = (txt.match(/^  · .+$/gm) || []).map(s => s.replace(/^  · /, ''));
+    } catch (e) { /* 说明文件没了就只是没有原因而已 */ }
+    out.push({ instance: inst.name, dir: qdir, modsDir: path.join(versDir, inst.name, 'mods'), ...info, reasons, movedAt });
+  }
+  return out;
+}
+
+module.exports = {
+  quarantine, restore, inspect, findQuarantines,
+  quarantineDirOf, QUARANTINE_DIR, README_NAME,
+};

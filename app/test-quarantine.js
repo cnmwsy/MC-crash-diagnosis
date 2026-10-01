@@ -127,6 +127,70 @@ const rr = Q.restore(a1.dir, t.mods);
 ok('一次全还原', rr.back.length === 2, JSON.stringify(rr.back));
 ok('还原后 mods 恢复 5 个', fs.readdirSync(t.mods).filter(x => /\.jar$/i.test(x)).length === 5);
 
+console.log('[6b] 隔离夹自动发现 + 挑着还原');
+/* 玩家原话：「万一有的需要还原回去呢？万一隔离错了怎么办？」
+   隔离是把文件移到盘上别处，是会一直留着的东西；
+   还原入口如果只挂在当次分析的内存状态里，关掉 App 就没了。
+/* findQuarantines 找的是**含 versions/ 的那一层**（也就是 .minecraft），
+   所以这里按真实布局搭，不能直接拿实例目录当根 —— 我第一版就踩了这个。 */
+const vroot = path.join(root, 'game');                       // 相当于 .minecraft
+const instD = path.join(vroot, 'versions', '实例A');
+const modsD = path.join(instD, 'mods');
+fs.mkdirSync(modsD, { recursive: true });
+JARS.forEach(j => fs.writeFileSync(path.join(modsD, j), 'JAR-' + j));
+const qq = Q.quarantine(modsD, JARS.slice(0, 3), { instance: '实例A', reasons: ['混装：3 个'] });
+ok('隔离成功', qq.ok === true);
+
+/* findQuarantines：模拟 App 重新启动后扫盘 */
+const found = Q.findQuarantines(vroot);
+ok('★ 重开 App 后还能扫到隔离夹', found.length === 1, JSON.stringify(found));
+ok('★ 扫出来带着实例名', found[0] && found[0].instance === '实例A', found[0] && found[0].instance);
+ok('★ 扫出来带着文件数', found[0] && found[0].count === 3, found[0] && found[0].count);
+ok('★ 扫出来带着 mods 路径（还原要用）', found[0] && found[0].modsDir === modsD, found[0] && found[0].modsDir);
+ok('★ 扫出来带着当初写的原因', found[0] && /混装/.test((found[0].reasons || []).join('')),
+   JSON.stringify(found[0] && found[0].reasons));
+ok('★ 扫出来带着时间', found[0] && !!found[0].movedAt, found[0] && found[0].movedAt);
+ok('没有隔离的实例不会被扫出来', found.filter(x => x.instance !== '实例A').length === 0);
+
+/* 挑着还原 —— "隔离错了一两个"时的正解，全还原会把对的也弄没了 */
+const only2 = JARS.slice(1, 3);       // 只放回第 2、3 个，第 1 个留在隔离夹
+let rr2 = Q.restore(qq.dir, modsD, only2);
+/* 不比顺序：restore 走 readdir 顺序，不保证跟 JARS 数组原序一致。
+   早先这里拿 join() 逐字比，直接红了 —— 是测试的期望不现实，不是产品错。 */
+ok('★ 只还原勾选的那几个',
+   rr2.back.length === 2 && only2.every(f => rr2.back.indexOf(f) >= 0), JSON.stringify(rr2.back));
+ok('★ 没勾的留在隔离夹里', fs.existsSync(path.join(qq.dir, JARS[0])));
+ok('★ 隔离夹没被清掉（还有东西）', rr2.cleaned === false && rr2.left === 1, 'cleaned=' + rr2.cleaned);
+/* 5 个 - 隔离 3 个 + 还原 2 个 = 4 个。写 5 是我算错了。 */
+ok('★ 只还原时 mods 恢复成 4 个', fs.readdirSync(modsD).filter(x => /\.jar$/i.test(x)).length === 4,
+   JSON.stringify(fs.readdirSync(modsD)));
+
+/* 同名冲突：拿一个"mods 里还在、但隔离夹里也有一份"的场景。
+   这正是真实会发生的：玩家手动把某个 jar 又放回 mods，然后想把它隔离的那份还回来。 */
+fs.writeFileSync(path.join(qq.dir, JARS[3]), 'DUP');   // 隔离夹里塞一份同名，mods 里本来就有一份
+const rr3 = Q.restore(qq.dir, modsD, [JARS[0], JARS[3]]);
+ok('★ 唯一能放回去的那个确实回去了', rr3.back.length === 1 && rr3.back[0] === JARS[0], JSON.stringify(rr3));
+ok('★ 同名冲突如实报出来', rr3.fail.some(x => /已经有同名/.test(x)), JSON.stringify(rr3.fail));
+ok('★ 冲突的那份仍留在隔离夹（一个都不能丢）', fs.existsSync(path.join(qq.dir, JARS[3])));
+ok('★ mods 里那份没被动过', fs.readFileSync(path.join(modsD, JARS[3]), 'utf8') === 'JAR-' + JARS[3]);
+
+/* 只挑不存在的名字 → 一个都不动，夹子不清 */
+const rr4 = Q.restore(qq.dir, modsD, ['根本不存在的.jar']);
+ok('只挑了不存在的 → 什么都没动', rr4.ok && rr4.back.length === 0, JSON.stringify(rr4));
+ok('夹子仍然存在', fs.existsSync(qq.dir));
+
+/* 剩下的全部还原 → 清掉。mods 里那份同名得先让路，
+   否则"同名不覆盖"这条规则会正确地拦住 —— 那正是它该有的行为。 */
+fs.unlinkSync(path.join(modsD, JARS[3]));
+const rr5 = Q.restore(qq.dir, modsD, null);
+ok('★ 让开位置后剩下的能全还原', rr5.back.length === 1 && rr5.fail.length === 0, JSON.stringify(rr5));
+ok('★ 这次清掉了空夹', rr5.cleaned === true && !fs.existsSync(qq.dir));
+ok('★ 清空后 findQuarantines 不再报它', Q.findQuarantines(vroot).length === 0);
+
+/* 没有 versions 这一层时不能崩 */
+ok('根目录里没有 versions 也不崩', Array.isArray(Q.findQuarantines(path.join(root, '不存在'))) &&
+   Q.findQuarantines(path.join(root, '不存在')).length === 0);
+
 console.log('[7] 重复模组：挑得出"该留哪个"');
 const rjs0 = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
 function grab(name) {

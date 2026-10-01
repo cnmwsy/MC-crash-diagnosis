@@ -201,7 +201,10 @@ function auditInstance(instDir, opt) {
   });
   const orphans = [];
   groups.forEach((files) => {
-    if (files.length < 2) return;
+    /* ⚠️ 这里**不能**要求 files.length >= 2。
+       玩家最常见的情况恰恰是"只装了一版，而且那版还是别的加载器的" ——
+       mods 里就一个 BiomesOPlenty-fabric，移走之后模组一样从整合包里消失。
+       早先加了 >= 2 的门槛，结果这种最典型的场景反而漏了。 */
     if (files.every(f => flagged.has(f))) orphans.push({ files });
   });
 

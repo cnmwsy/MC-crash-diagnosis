@@ -437,12 +437,18 @@ ipcMain.handle('ver', () => app.getVersion());
 ipcMain.handle('scan', () => {
   const r = scanAll();
   const f = filterSolved(r.reports);
+  /* 顺带把还留着的隔离夹一起带出去。
+     还原入口原来挂在渲染进程的内存变量上，关掉 App 按钮就没了 ——
+     而文件还在盘上。隔离是持久的，还原入口也必须持久。 */
+  let quarantines = [];
+  try { quarantines = quar.findQuarantines(r.roots[0] || ''); } catch (e) { quarantines = []; }
   return {
     reports: f.reports,
     roots: r.roots,
     scannedDirs: r.scannedDirs,
     allCount: r.reports.length,      // 盘上总份数（含已解决）
     solvedCount: f.solvedCount,      // 本次被"已解决"挡掉的数量
+    quarantines,                     // 还等着被还原/删除的隔离夹
   };
 });
 
@@ -638,7 +644,7 @@ ipcMain.handle('quarantine-mods', (_e, a) => {
 
 ipcMain.handle('restore-mods', (_e, a) => {
   if(!a) return { ok: false, error: '参数不对' };
-  return quar.restore(a.dir, a.modsDir);
+  return quar.restore(a.dir, a.modsDir, a.only);
 });
 
 /* 整个文件夹丢进回收站（不是硬删除，用户还能从回收站捞回来） */

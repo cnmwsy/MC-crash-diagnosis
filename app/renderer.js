@@ -192,13 +192,16 @@ async function init(){
 async function refresh(){
   let scanInfo = { scannedDirs:0, roots:[] };
   let solved = { allCount:0, solvedCount:0 };
+  let quars = [];
   try{ const r = await window.guaguo.scan();
        REPORTS = r.reports || [];
        scanInfo = { scannedDirs: r.scannedDirs || 0, roots: r.roots || [] };
-       solved = { allCount: r.allCount || REPORTS.length, solvedCount: r.solvedCount || 0 }; }
+       solved = { allCount: r.allCount || REPORTS.length, solvedCount: r.solvedCount || 0 };
+       quars = r.quarantines || []; }
   catch(e){ REPORTS = []; }
   SCAN_INFO = scanInfo;
   SOLVED = solved;
+  QUARANTINES = quars;
   if(REPORTS.length){
     CURRENT = REPORTS[0];
     $("#btnGo").disabled = false;
@@ -225,11 +228,16 @@ async function refresh(){
   const st = $("#srcTag");
   if(st){
     let txt = "NO DATA", cls = "";
+    const nq = (QUARANTINES || []).reduce((s,q)=>s+q.count,0);
     if(CURRENT || OVERRIDE){ txt = "READY"; cls = "gold"; }
     else if(scanInfo.scannedDirs > 0){
       /* 扫到了目录、没有待处理报告 = 真的没问题。
-         如果这里面有"被标记已处理"的份数，说清楚，别让人以为程序瞎了 */
-      txt = solved.solvedCount > 0 ? ("没问题 · 已处理 " + solved.solvedCount + " 份") : "没问题";
+         如果这里面有"被标记已处理"的份数，说清楚，别让人以为程序瞎了。
+         隔离夹里还压着文件时**不能**说"没问题" —— 那是两种完全不同的状态。 */
+      const bits = [];
+      if(solved.solvedCount > 0) bits.push('已处理 ' + solved.solvedCount + ' 份');
+      if(nq > 0) bits.push('隔离 ' + nq + ' 个模组');
+      txt = bits.length ? ('已处理完 · ' + bits.join(' · ')) : "没问题";
       cls = "ok";
     }
     else { txt = "未找到目录"; cls = "bad"; }
@@ -360,6 +368,16 @@ async function renderSources(){
     rows.push({ ok:true, undo:true, name:"已处理", st: SOLVED.solvedCount + " 份 · 点此撤销" });
   }
 
+  /* 5b) 隔离夹 —— 常驻显示，不依赖当次分析。
+     隔离是把文件**移到盘上别处**，是会一直留着的东西；
+     还原入口如果只挂在"刚才那次分析"的内存状态上，关掉 App 就没了，
+     用户会以为文件丢了。所以只要扫到隔离夹就摆在这���，什么时候都能点开。 */
+  if(QUARANTINES && QUARANTINES.length){
+    const n = QUARANTINES.reduce((s,q)=>s+q.count,0);
+    rows.push({ ok:true, quar:true, name:"已隔离的模组",
+      st: n + " 个等着你处理 · " + QUARANTINES.length + " 个实例 · 点此打开" });
+  }
+
   ul.innerHTML = rows.map(r => `<li${r.undo?' class="undo" title="把已处理的报告重新算作待处理"':''}>
     <span class="mk ${r.wait?'wait':(r.ok?'ok':'no')}">${r.wait?'…':(r.ok?'√':'×')}</span>
     <span class="nm">${esc(r.name)}</span>
@@ -372,8 +390,140 @@ async function renderSources(){
     await refresh();
     toast("已撤销 · 报告重新计为待处理");
   };
+
+  const q = ul.querySelector("li.quar");
+  if(q) q.onclick = () => openQuarantinePanel();
 }
 const fmtSize = b => b<1024 ? b+" B" : b<1048576 ? (b/1024).toFixed(0)+" KB" : (b/1048576).toFixed(1)+" MB";
+
+/* ═══════════════ 隔离夹还原面板 ═══════════════
+   为什么单独做一个面板，而不是把按钮塞在当次分析的结果页里：
+   隔离是把文件移到盘上别处，是**会一直留着**的东西。
+   还原入口如果只在"刚才那次分析"的内存状态里，关掉 App 就没了 ——
+   用户会以为文件丢了，只能自己去文件夹里把 jar 拖回来。
+   所以这个面板只依赖磁盘状态：扫得到隔离夹就摆出来，什么时候都能用。
+
+   核心是**挑着还原**：隔离错了通常错一两个，全还原等于把对的也弄没了。 */
+let QUARANTINES = [];
+let Q_PICK = new Set();          // 勾选要还原的文件
+
+async function openQuarantinePanel(){
+  if(!QUARANTINES.length){ toast("没有待处理的隔离夹"); return; }
+  Q_PICK = new Set();            // 默认一个都不勾 —— 还原是有后果的操作，不预选
+  renderQuarantinePanel();
+}
+
+function renderQuarantinePanel(){
+  const el = $("#resBody");
+  if(!el) return;
+  const rows = [];
+  rows.push(`<div class="mini-row"><span class="k">隔离夹<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">QUARANTINE</span></span>
+    <span class="v cn">这些模组被从 mods 里移出来了。确认没问题就删掉整个文件夹；
+    <b>如果隔离错了，勾上要还原的那几个</b>点「还原勾选的」就能放回去。</span></div>`);
+
+  QUARANTINES.forEach((q, qi) => {
+    rows.push(`<div class="mini-row"><span class="k">${esc(q.instance)}</span>
+      <span class="v">
+        <span style="color:var(--txt-faint);font-size:10px;display:block;margin-bottom:6px">
+          ${q.movedAt ? '移出于 ' + esc(q.movedAt) : ''}${q.count} 个
+        </span>
+        ${(q.reasons || []).map(r => `<span style="color:var(--txt-faint);font-size:10px;display:block">· ${esc(r)}</span>`).join("")}
+        <div style="margin-top:7px">
+          ${q.files.map(f => `<label style="display:flex;gap:6px;align-items:flex-start;font-size:11px;margin-bottom:4px;cursor:pointer">
+            <input type="checkbox" data-qi="${qi}" data-qf="${esc(f)}" style="margin-top:2px">
+            <span style="color:var(--txt-faint)">${esc(f)}</span></label>`).join("")}
+        </div>
+        <span class="btnrow" style="margin-top:6px">
+          <button class="mini" data-qsel="${qi}">全选 / 全不选</button>
+          <button class="mini pri" data-qrestore="${qi}">还原勾选的</button>
+          <button class="mini" data-qall="${qi}">全部还原</button>
+          <button class="mini" data-qtrash="${qi}">删掉整个文件夹</button>
+          <button class="mini" data-qopen="${qi}">打开看看</button>
+        </span>
+      </span></div>`);
+  });
+
+  rows.push(`<button class="again" id="btnQuarBack">返 回 · BACK</button>`);
+  el.innerHTML = `<div class="mini-card">${rows.join("")}</div>`;
+
+  el.querySelectorAll("[data-qf]").forEach(cb => {
+    cb.onchange = () => {
+      const f = cb.getAttribute("data-qf");
+      if(cb.checked) Q_PICK.add(f); else Q_PICK.delete(f);
+    };
+  });
+  el.querySelectorAll("[data-qsel]").forEach(b => {
+    b.onclick = () => {
+      const qi = +b.getAttribute("data-qsel");
+      const boxes = el.querySelectorAll('[data-qi="' + qi + '"]');
+      const allOn = boxes.length && [...boxes].every(x => x.checked);
+      boxes.forEach(cb => {
+        cb.checked = !allOn;
+        const f = cb.getAttribute("data-qf");
+        if(cb.checked) Q_PICK.add(f); else Q_PICK.delete(f);
+      });
+    };
+  });
+  el.querySelectorAll("[data-qrestore]").forEach(b => {
+    b.onclick = async () => {
+      const qi = +b.getAttribute("data-qrestore");
+      const only = QUARANTINES[qi].files.filter(f => Q_PICK.has(f));
+      if(!only.length){ toast("一个都没勾 —— 用「全选 / 全不选」或直接点文件前面的方框"); return; }
+      if(!confirm("把这 " + only.length + " 个模组放回 mods 文件夹？\n\n" +
+                  only.slice(0,6).map(f=>'  · '+f).join('\n') + (only.length>6?'\n  …还有 '+(only.length-6)+' 个':'') +
+                  "\n\n放回去之后，如果它们本来就是混装的，崩溃会照旧。")) return;
+      b.disabled = true;
+      try{ await doRestore(QUARANTINES[qi], only); } finally { b.disabled = false; }
+    };
+  });
+  el.querySelectorAll("[data-qall]").forEach(b => {
+    b.onclick = async () => {
+      const qi = +b.getAttribute("data-qall");
+      if(!confirm("把这个实例隔离夹里的文件**全部**放回 mods？\n\n放回去之后隔离前的混装会原样回来。")) return;
+      b.disabled = true;
+      try{ await doRestore(QUARANTINES[qi], null); } finally { b.disabled = false; }
+    };
+  });
+  el.querySelectorAll("[data-qtrash]").forEach(b => {
+    b.onclick = async () => {
+      const qi = +b.getAttribute("data-qtrash");
+      const q = QUARANTINES[qi];
+      if(!confirm("把「" + q.instance + "」的隔离夹整个丢进回收站？\n\n" + q.count +
+                  " 个模组会被删掉。回收站里还能捞回来。")) return;
+      const r = await window.guaguo.trashFolder(q.dir);
+      if(!r.ok){ toast("删除失败：" + (r.error || "")); return; }
+      toast("已删掉隔离夹", 3000);
+      await refresh();
+    };
+  });
+  el.querySelectorAll("[data-qopen]").forEach(b => {
+    b.onclick = async () => {
+      const q = QUARANTINES[+b.getAttribute("data-qopen")];
+      const r = await window.guaguo.revealMods(q.dir);
+      if(!r.ok) toast(r.error || "打不开");
+    };
+  });
+  const bk = $("#btnQuarBack");
+  if(bk) bk.onclick = () => { if(LAST_RESULT) renderResult(LAST_RESULT.hit, LAST_RESULT.cul, LAST_RESULT.f, LAST_RESULT.plan, LAST_RESULT.also, LAST_RESULT.audit); else resetScan(); };
+}
+
+async function doRestore(q, only){
+  const r = await window.guaguo.restore({ dir: q.dir, modsDir: q.modsDir, only });
+  if(!r.ok){ toast("还原失败：" + (r.error || "")); return; }
+  const parts = ['已还原 ' + r.back.length + ' 个'];
+  if(r.fail.length) parts.push(r.fail.length + ' 个没放回去');
+  if(r.cleaned) parts.push('空夹也清了');
+  else if(r.left) parts.push('还剩 ' + r.left + ' 个在隔离夹里');
+  await refresh();
+  if(QUARANTINES.length) renderQuarantinePanel();
+  else { if(LAST_RESULT) renderResult(LAST_RESULT.hit, LAST_RESULT.cul, LAST_RESULT.f, LAST_RESULT.plan, LAST_RESULT.also, LAST_RESULT.audit); else resetScan(); }
+  /* 还原完必须重扫一次并提醒：还原等于把问题搬回来了 */
+  if(r.back.length){
+    toast(parts.join('，') + '　—— 注意：放回去的如果本来就是混装的，崩溃会照旧', 6000);
+  } else {
+    toast(parts.join('，'), 4000);
+  }
+}
 
 /* ═══════════════ 错误等级：Minecraft 稀有度阶梯 ═══════════════
    等级是直接展示给玩家看的，写错就会把"存档丢了"显示成"小事"，所以锁死。
@@ -1204,17 +1354,30 @@ function renderResult(hit, cul, f, plan, also, audit){
       `style="padding:1px 6px;font-size:10px;margin-left:4px" data-reveal="${esc(f)}">定位</button>`;
     const badFiles = [];
 
+    /* 哪些模组移走后会从整合包里消失（没装能用的那版）。
+       单列一块会刷屏 —— 玩家实例里 7 个混装有 5 个都属于这种，
+       所以改成**行内标注**：混装那一行后面直接补一句。 */
+    const orphSet = new Set();
+    (audit.orphans || []).forEach(o => o.files.forEach(f => orphSet.add(f)));
+    const orphNote = f => orphSet.has(f)
+      ? `<br><span style="color:var(--txt-faint);font-size:10px">　　移走后这个模组会从整合包里消失，` +
+        `得装一个能用的 ${esc(audit.instanceLoader || "")} 版本回来</span>`
+      : '';
+
     if(audit.mixed && audit.mixed.length){
       L.push(`<div style="color:var(--warn,#e0a34a);margin-bottom:4px">⚠ 混装 · ${audit.mixed.length} 个模组不能在 ${esc(audit.instanceLoader||"本实例加载器")} 上运行</div>`);
-      L.push(audit.mixed.map(m => { badFiles.push(m.file); return item(m.file) + `<span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`; }).join("<br>"));
+      L.push(audit.mixed.map(m => {
+        badFiles.push(m.file);
+        return item(m.file) + `<span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>` + orphNote(m.file);
+      }).join("<br>"));
     }
     if(audit.suspect && audit.suspect.length){
       L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明文件，把握不大）</div>`);
-      L.push(audit.suspect.map(m => { badFiles.push(m.file); return item(m.file); }).join("<br>"));
+      L.push(audit.suspect.map(m => { badFiles.push(m.file); return item(m.file) + orphNote(m.file); }).join("<br>"));
     }
     /* 跨加载器的"重复"（同一模组的 fabric 版 + neoforge 版）不是真的重复 ——
        在 Forge 实例里这两版**都**是错的，都会被移走，不存在"留一版"这回事。
-       那种情况交给下面的「移走后模组会消失」预警说，不在这里误导人。 */
+       行内的 orphNote 已经把"移走后模组会消失"说清楚了。 */
     const orphFiles = new Set();
     (audit.orphans || []).forEach(o => o.files.forEach(f => orphFiles.add(f)));
     if(audit.dupes && audit.dupes.length){
@@ -1361,15 +1524,17 @@ function renderResult(hit, cul, f, plan, also, audit){
     const files = LAST_AUDIT_BAD || [];
     if(!files.length){ toast("没有要隔离的文件"); return; }
     const first = files[0];
-    /* 二次确认里必须点明"整个模组会消失"的那几组。
-       这是多模组场景下最容易被忽略的事：移走 fabric 版 + neoforge 版，
-       而你没装 forge 版，模组就没了。移之前说清楚，别等移完才发现。 */
+    /* 隔离前的二次确认里必须点明"整个模组会消失"的那几个。
+       这是多模组场景下最容易被忽略的事：mods 里只装了一版而且那版还是
+       别的加载器的，移走之后整合包里就彻底没这个模组了。
+       移之前说清楚，别等移完才发现。 */
     const orph = ((LAST_RESULT && LAST_RESULT.audit) || {}).orphans || [];
     const warnBlock = orph.length
-      ? '\n\n★ 注意：这 ' + orph.length + ' 个模组移走后，会从整合包里彻底消失\n' +
-        '  （你现在没装能用的 ' + ((LAST_RESULT.audit || {}).instanceLoader || '') + ' 版本）：\n' +
-        orph.map(o => '    ' + o.files.join('\n         + ')).join('\n') +
-        '\n  移走只是腾地方，之后得去装一个能用的版本回来。'
+      ? '\n\n★ 其中 ' + orph.length + ' 个模组移走后，会从整合包里彻底消失' +
+        '（你现在没装能用的 ' + ((LAST_RESULT.audit || {}).instanceLoader || '') + ' 版本）：\n' +
+        orph.slice(0, 4).map(o => '    ' + o.files[0] + (o.files.length > 1 ? ' 等 ' + o.files.length + ' 个' : '')).join('\n') +
+        (orph.length > 4 ? '\n    …还有 ' + (orph.length - 4) + ' 个' : '') +
+        '\n  移走只是腾地方，之后得去装能用的版本回来。'
       : '';
     if(!confirm(
       '把 ' + files.length + ' 个有问题的模组移出 mods 文件夹：\n\n' +
