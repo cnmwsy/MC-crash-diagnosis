@@ -614,22 +614,43 @@ async function analyze(hold){
   }else{
     dlog("报告未点名具体模块","warn");
   }
+
+  /* ── 并行检查：直接扫实例的 mods 目录 ──
+     崩溃报告只会说第一个撞上的问题。同一个实例里混装了几个别的加载器的
+     模组、或者同一个模组装了两份，报告里根本不会出现 —— 修好了才会撞上下一个。
+     这里直接看文件夹，把"还没炸但迟早要炸"的先说出来。 */
+  let audit = null;
+  if(f && f.path){
+    try{
+      audit = await window.guaguo.auditInstance({ reportPath: f.path });
+    }catch(e){ window.__errs.push("auditInstance: " + (e && e.message)); }
+  }
+  if(audit && audit.ok){
+    if(audit.mixed && audit.mixed.length)
+      dlog("mods 目录里有 " + audit.mixed.length + " 个别的加载器的模组（混装）","warn");
+    if(audit.suspect && audit.suspect.length)
+      dlog("另有 " + audit.suspect.length + " 个疑似混装（jar 内读不到声明文件）","warn");
+    if(audit.dupes && audit.dupes.length)
+      dlog("mods 目录里 " + audit.dupes.length + " 个模组装了多份","warn");
+    if(!audit.hasIssue) dlog("mods 目录检查通过：" + audit.jarCount + " 个 jar，没发现混装或重复","ok");
+  }
+
   setPct(90); markStage(3, cul ? "done" : "warn");
 
   /* ── 阶段 5：生成修复方案 ── */
   markStage(4,"doing"); dlog("汇总修复步骤…","doing");
   setPct(96); await sleep(400);
-  const plan = buildPlan(hit, cul, also);
+  const plan = buildPlan(hit, cul, also, audit);
   plan.forEach((s,i) => dlog("方案 " + (i+1) + "：" + s.slice(0,42), "ok"));
   dlog("诊断完成","ok");
   setPct(100); await sleep(340);
   $("#power").classList.remove("live");
   markStage(4,"done");
   await sleep(260);
-  LAST_RESULT = { hit, also, cul, f, plan };
+  LAST_RESULT = { hit, also, cul, f, plan, audit };
   /* 推演模式下先按住结果，等方块人演完再放出来 */
   if(hold) return;
-  renderResult(hit, cul, f, plan, also);
+  renderResult(hit, cul, f, plan, also, audit);
 }
 
 let LAST_RESULT = null;
@@ -652,8 +673,8 @@ async function analyzeFlow(){
   }
   DIVINE_ON = false;
   if(LAST_RESULT){
-    const { hit, also, cul, f, plan } = LAST_RESULT;
-    renderResult(hit, cul, f, plan, also);
+    const { hit, also, cul, f, plan, audit } = LAST_RESULT;
+    renderResult(hit, cul, f, plan, also, audit);
   }
 }
 let DIVINE_ON = false;
@@ -669,7 +690,7 @@ function parseModList(text){
   return out;
 }
 
-function buildPlan(hit, cul, also){
+function buildPlan(hit, cul, also, audit){
   const steps = [];
   if(cul) steps.push("先把 " + (cul.name || cul.id) + " 移出 mods 文件夹，一次只动这一个");
   if(hit) steps.push(...hit.g.steps);
@@ -678,6 +699,23 @@ function buildPlan(hit, cul, also){
     const names = also.map(h => h.g.name.trim()).join("、");
     steps.push("这份报告同时命中了「" + names + "」的特征。先按上面的步骤处理，" +
                "如果还在崩，再回来对着这几类逐个排查");
+  }
+  /* 实例体检的发现放在最后 —— 它们是"还没炸但迟早要炸"的，
+     排在崩溃主因后面，不会让人以为先处理这个就能进游戏。 */
+  if(audit && audit.ok && audit.hasIssue){
+    if(audit.mixed && audit.mixed.length){
+      steps.push("mods 文件夹里有 " + audit.mixed.length + " 个不属于 " + (audit.instanceLoader||"本实例加载器") +
+                 " 的模组（" + audit.mixed.slice(0,3).map(m=>m.file).join("、") +
+                 (audit.mixed.length>3 ? " 等" : "") + "），先把这些换成对应加载器的版本");
+    }
+    if(audit.dupes && audit.dupes.length){
+      steps.push("mods 文件夹里有 " + audit.dupes.length + " 个模组装了多份（" +
+                 audit.dupes.slice(0,2).map(d=>d.files[0]).join("、") +
+                 (audit.dupes.length>2 ? " 等" : "") + "），重复的 mod id 会让加载器直接拒绝启动");
+    }
+    if(audit.suspect && audit.suspect.length){
+      steps.push("另有 " + audit.suspect.length + " 个 jar 疑似别的加载器专用（读不到内部声明，标为疑似），需要你确认");
+    }
   }
   if(!hit && !cul) steps.push("这份报告里没有可识别的错误特征，换一份崩溃记录再试");
   return steps;
@@ -1007,7 +1045,7 @@ function showGuaCard(c){
 
 
 
-function renderResult(hit, cul, f, plan, also){
+function renderResult(hit, cul, f, plan, also, audit){
   const el = $("#resBody");
   const tier = hit ? tierOf(hit.g) : TIER.common;
   const en   = hit ? (hit.g.en || tier.en) : "NO MATCH";
@@ -1033,6 +1071,34 @@ function renderResult(hit, cul, f, plan, also){
         also.map(h => esc(h.g.name.trim()) + `<span style="font-family:var(--mono);font-size:10px;color:var(--txt-faint)"> ${esc(h.g.en||'')}</span> · 命中 ${h.m.length} 条特征`).join("<br>")
       }</span>
       <span style="display:block;margin-top:4px;color:var(--txt-faint);font-size:10.5px">先按上面主因处理，没解决再逐个排查</span></span></div>`);
+  }
+
+  /* 实例体检：直接扫 mods 目录的结果。
+     单独一栏而不是塞进「错误类型」，因为它不是从报告推出来的，
+     是直接看文件夹 —— 玩家会当成"另一回事"，混在一起会误解优先级。 */
+  if(audit && audit.ok){
+    const L = [];
+    if(audit.mixed && audit.mixed.length){
+      L.push(`<div style="color:var(--warn,#e0a34a);margin-bottom:4px">⚠ 混装 · ${audit.mixed.length} 个模组不属于 ${esc(audit.instanceLoader||"本实例加载器")}</div>`);
+      L.push(audit.mixed.map(m => `<span style="color:var(--txt-faint)">${esc(m.file)}</span><span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`).join("<br>"));
+    }
+    if(audit.suspect && audit.suspect.length){
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明）</div>`);
+      L.push(audit.suspect.map(m => `<span style="color:var(--txt-faint)">${esc(m.file)}</span>`).join("<br>"));
+    }
+    if(audit.dupes && audit.dupes.length){
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组</div>`);
+      L.push(audit.dupes.map(d => d.files.map(esc).join("　+　")).join("<br>"));
+    }
+    if(L.length){
+      rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
+        <span class="v"><span style="font-size:11px;line-height:1.65;word-break:break-all">${L.join("")}</span>
+        <span style="display:block;margin-top:5px;color:var(--txt-faint);font-size:10.5px;line-height:1.5">
+          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。</span></span></div>`);
+    }else{
+      rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
+        <span class="v cn">已扫 ${audit.jarCount} 个 jar，没有混装或重复模组</span></div>`);
+    }
   }
   rows.push(`<div class="mini-row"><span class="k">Mod 名称</span><span class="v cn">${
     cul ? esc(cul.name || cul.id) + (cul.id && cul.name ? `<span style="color:var(--txt-faint);font-family:var(--mono);font-size:10.5px;display:block;margin-top:2px">${esc(cul.id)}</span>` : '')

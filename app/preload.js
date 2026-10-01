@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('guaguo', {
   licenseText: ()    => ipcRenderer.invoke('license-text'),
   /* 定位元凶模组文件（返回 mods 里的真实路径） */
   locateMod: (a)     => ipcRenderer.invoke('locate-mod', a),
+  /* 实例体检：直接扫 mods 目录找混装/重复模组，跟崩溃报告并行 */
+  auditInstance: (a) => ipcRenderer.invoke('audit-instance', a),
   /* 四路输入之二：读 latest.log（只回尾部 512KB） */
   latestLog: (a)     => ipcRenderer.invoke('latest-log', a),
   debugLog:  (a)     => ipcRenderer.invoke('debug-log', a),

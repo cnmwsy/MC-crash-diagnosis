@@ -1,0 +1,49 @@
+feat(audit): 实例体检接进 App —— 直接扫 mods 目录，不依赖崩溃报告
+
+## 为什么加
+用户指出「实际遇到的报错就是同一个游戏里装了不同加载器的模组」。
+查证确认用户是对的：1.21.11-Forge_61.2.1 那个实例里确实躺着
+ImmediatelyFast-Fabric 和 BiomesOPlenty-fabric。
+但那份崩溃报告报的不是混装，是 Xaero 版本不对 —— Forge 排序器走到
+Xaero 就中止了，根本没轮到 Fabric 模组。
+
+**一个坏实例往往同时有几个问题，崩溃报告一次只告诉你第一个。**
+混装、重复模组这些躺在 mods 文件夹里还没炸的问题，报告里不会出现。
+
+## 新增
+- zip-entries.js：零依赖 ZIP 中央目录读取器，只列文件名不解压。
+  2240 个真实 jar 扫描耗时 20ms/44 个 jar，0 个读失败
+- instance-audit.js：实例体检。读 jar **内部**声明文件判定加载器：
+    META-INF/mods.toml → Forge
+    META-INF/neoforge.mods.toml → NeoForge
+    fabric.mod.json → Fabric
+    quilt.mod.json → Quilt
+  读不到才退回文件名，并标「疑似」而不是当成准的
+- IPC audit-instance + preload.auditInstance
+- renderer：分析流程里作为并行检查，结果页新增「实例体检」独立栏
+- 修复步骤里追加体检发现（排在崩溃主因之后）
+
+## 过程中三次判断错，都被真实数据打回来
+1. **只认 mods.toml，漏了 neoforge.mods.toml**
+   → 2240 个 jar 里 180 个对不上，comforts/sodium/Jade/iris 一票
+     NeoForge 模组全被当成"没有元数据"。当然不可能，是我没认出来。
+2. **把 Forge+Fabric 双兼容包也报成混装**
+   → 31 条确认混装里大半是假的。**用户当时就质疑过 the_boys_Fabric_Forge，
+     他是对的**，jar 内部同时有 mods.toml 和 fabric.mod.json。
+3. **兼容性判断写成"同族即可"，方向错了**
+   → NeoForge 专用模组装在 Forge 上是真问题（NeoForge 专属 API 不存在），
+     但 Forge 模组装在 NeoForge 上一般能跑。改成有方向的 canRunOn()。
+
+确认混装 31 → 9，剩下 9 条逐条看过都是真的。
+
+## 刻意不做
+从文件名推 MC 版本。CurseForge 命名是 <mod>-<MC版本>-<loader>-<模组版本>，
+两段格式一模一样分不出来，试了三版共报出 30+ 条假警报。
+MC 版本错配交给崩溃报告自己说（现在会读了）。
+
+## 验证
+新增 test-instance-audit.js 34 项，样本全是玩家真实 jar，含三条
+「★ 不许误报」断言锁住上面三个坑。
+全量 15 个测试文件 647 项全绿。
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>

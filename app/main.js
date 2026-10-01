@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const modLocator = require('./mod-locator');
+const { auditInstance } = require('./instance-audit');
 const debugTimeline = require('./debug-timeline');
 const { decodeLog } = require('./log-decode');
 /* 新增的一层：只负责"MC 装在哪"（官方/PCL2/HMCL/MultiMC·Prism/自定义/手动）。
@@ -572,6 +573,23 @@ ipcMain.handle('locate-mod', (_e, a) => {
   // 找不到那个 jar 也别干瞪眼：把 mods 目录交出去，至少把人带对地方
   const md = modLocator.findModsDir(a.reportPath);
   return md ? { ok: false, modsDir: md } : { ok: false };
+});
+
+/* ---------------- 实例体检 ----------------
+   和崩溃报告**并行**的检查：直接读实例的 mods 目录。
+   崩溃报告一次只报第一个撞上的问题（Forge 排序器走到谁就报谁），
+   同一个实例里的混装 / 重复模组它压根看不到 —— 那些要自己看文件夹。
+
+   实例目录从报告路径往上推：<实例>/crash-reports/xxx.txt → <实例> */
+ipcMain.handle('audit-instance', (_e, a) => {
+  if(!a || !a.reportPath) return { ok: false, reason: '没有报告路径' };
+  try{
+    const instDir = path.resolve(path.dirname(a.reportPath), '..');
+    const r = auditInstance(instDir, { deep: a.deep !== false });
+    return { ok: true, ...r };
+  }catch(e){
+    return { ok: false, reason: (e && e.message) || String(e) };
+  }
 });
 
 /* 打开崩溃日志所在文件夹 */
