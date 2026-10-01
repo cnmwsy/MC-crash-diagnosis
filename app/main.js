@@ -2,7 +2,7 @@
    方块智算 · 主进程
    职责：扫描本机 Minecraft 崩溃日志目录 → 读取最近报告 → 交给界面诊断
    ============================================================ */
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -623,6 +623,47 @@ ipcMain.handle('reveal-mods', (_e, p) => {
     if(!fs.existsSync(p)) return { ok: false, error: 'mods 文件夹不存在：' + p };
     shell.openPath(p);
     return { ok: true };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+
+/* 读文件修改时间（重复模组里判断哪份是新的） */
+ipcMain.handle('file-mtime', (_e, p) => {
+  try{ return fs.statSync(p).mtimeMs; }
+  catch (e) { return 0; }
+});
+
+/* 写剪贴板。
+   为什么需要它：Explorer 里**多选高亮在 Electron 里做不到** ——
+   showItemInFolder 官方文档写的是"如果可能，请选择文件"（best-effort），
+   explorer.exe /select, 也只支持单文件。没有可靠的多选 API。
+   所以"一眼看出哪几个要删"只能靠筛选：把关键词复制走，
+   用户粘到 Explorer 搜索框里，就只剩那几个文件显示了。 */
+ipcMain.handle('copy-text', (_e, s) => {
+  try{ clipboard.writeText(String(s == null ? '' : s)); return { ok: true }; }
+  catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+
+/* 在 mods 目录里留一份「待删清单」文本。
+   玩家在 App 里看到清单、切到 Explorer 还要自己比对文件名，很容易漏。
+   直接在 mods 目录里放一个 txt，打开文件夹第一眼就看得见。
+   只在用户点了按钮时才写，不会自己往人家游戏目录塞东西。 */
+ipcMain.handle('write-todo', (_e, a) => {
+  if(!a || !a.modsDir || !Array.isArray(a.files)) return { ok: false, error: '参数不对' };
+  const target = path.join(a.modsDir, '方块智算-待删清单.txt');
+  try{
+    const lines = [];
+    lines.push('方块智算 · 实例体检发现的问题');
+    lines.push('实例：' + (a.instance || ''));
+    lines.push('生成时间：' + new Date().toLocaleString('zh-CN'));
+    lines.push('');
+    lines.push('== 下面这些文件需要处理 ==');
+    (a.files || []).forEach(f => lines.push('  [ ] ' + f));
+    if(a.notes) lines.push('');
+    if(Array.isArray(a.notes)) a.notes.forEach(n => lines.push('  · ' + n));
+    lines.push('');
+    lines.push('处理完删掉这个 txt 即可。删完切回方块智算会自动重新体检。');
+    fs.writeFileSync(target, lines.join('\r\n'), 'utf8');
+    return { ok: true, path: target };
   } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 });
 

@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('guaguo', {
   reveal:    (a)     => ipcRenderer.invoke('reveal', a),
   /* 单独打开 mods 文件夹 */
   revealMods: (p)   => ipcRenderer.invoke('reveal-mods', p),
+  /* 写剪贴板：Explorer 里没法多选高亮，只能靠"复制关键词→粘到搜索框"来筛选 */
+  copyText:  (s)     => ipcRenderer.invoke('copy-text', s),
+  fileMtime: (p)     => ipcRenderer.invoke('file-mtime', p),
+  /* 在 mods 目录留一份待删清单 txt，打开文件夹第一眼就看得见 */
+  writeTodo: (a)     => ipcRenderer.invoke('write-todo', a),
   /* 让用户挑一个游戏目录 */
   pickRoot:  ()      => ipcRenderer.invoke('pick-root'),
   /* 读当前自定义目录配置 */

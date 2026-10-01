@@ -689,6 +689,84 @@ function joinMods(name){
   return d + sep + name;
 }
 
+/* 体检发现的待处理文件名，给结果页那一栏用 */
+let LAST_AUDIT_BAD = [];
+
+/* 从文件名里抽出"足够独特、能在文件夹里搜到"的那个词。
+   Explorer 搜索框是子串匹配，所以要挑**最有辨识度**的那一段：
+   - 去掉 [中文显示名] 前缀（那是整合包作者加的，不是模组本体）
+   - 去掉扩展名和所有版本号
+   - 取剩下最长的一段连续字母数字/下划线
+   混装模组基本都是靠文件名里的 -fabric- / -neoforge- 认出来的，
+   所以优先保留 loader 标记附近的词。 */
+function distinctWord(fname){
+  const bare = String(fname).replace(/^\[[^\]]*\]\s*/, '').replace(/\.jar(\.disabled)?$/i, '');
+  /* 先按加载器标记切：xxx-fabric-1.21.11-21.11.0.32 → 取 fabric 前后的词 */
+  const seg = bare.split(/[-_+](?:fabric|forge|neoforge|quilt)[-_+]/i).filter(Boolean);
+  let best = '';
+  for(const s of seg){
+    const parts = s.split(/[-_+]/);
+    let run = [];
+    const flush = () => {
+      if(!run.length) return;
+      const joined = run.join('-');            // mcw + bridges → mcw-bridges（模组真名）
+      if(joined.length > best.length) best = joined;
+      run = [];
+    };
+    for(const x of parts){
+      /* 只收**不含数字**的段。带数字的都是版本号，
+         拿版本号当搜索词既没意义又容易误伤别的文件。
+         （第一版按长度挑，结果从 mcw-bridges-3.1.2-mc26.3neoforge 里
+           挑出了 mc26.3neoforge —— 又长又脆，测试直接抓出来了） */
+      if(x && /[a-z一-龥]/i.test(x) && !/\d/.test(x)) run.push(x);
+      else flush();
+    }
+    flush();
+  }
+  /* 兜底：文件名里压根没有字母段（比如 "[1] 2.6.jar"），
+     就退回用去掉扩展名的原名 —— 它至少保证是文件名的子串，搜得到。
+     早先这里把数字也剥了，结果返回空字符串，
+     那种文件会在筛选视图里彻底消失，比"词不够漂亮"糟得多。 */
+  if(!best){
+    const raw = String(fname).replace(/^\[[^\]]*\]\s*/, '').replace(/\.jar(\.disabled)?$/i, '');
+    best = raw || String(fname);
+  }
+  return best;
+}
+
+/* 生成能粘到 Explorer 搜索框里的筛选词。
+   Explorer 搜索框把多个词当"任一匹配"，所以空格分隔刚好。 */
+function buildFilter(files){
+  const ws = [];
+  for(const f of files){
+    const w = distinctWord(f);
+    if(w && w.length >= 3 && ws.indexOf(w) < 0) ws.push(w);
+    if(ws.length >= 12) break;          // 太多词反而不好用
+  }
+  return ws.join(' ');
+}
+
+/* 重复模组里留哪个？
+   优先留新的那个（版本号大的 / 文件修改时间新的），
+   因为升级时通常是新版覆盖进来、旧版忘了删。 */
+function pickNewer(files){
+  let best = files[0], bestScore = -1;
+  for(const f of files){
+    const m = String(f).match(/[-_](\d+)\.(\d+)(?:\.(\d+))?/);
+    const score = m ? (+m[1]) * 1e6 + (+m[2]) * 1e3 + (+(m[3] || 0)) : 0;
+    if(score > bestScore){ bestScore = score; best = f; }
+  }
+  return best;
+}
+function mtimeOf(fname){
+  const p = joinMods(fname);
+  if(!p) return '';
+  const t = window.guaguo && window.guaguo.fileMtime ? window.guaguo.fileMtime(p) : 0;
+  if(!t) return '';
+  const d = new Date(t);
+  return (d.getMonth() + 1) + '/' + d.getDate();
+}
+
 /* 重新体检：只重扫 mods 目录，不重跑整套崩溃分析。
    崩溃报告本身不会因为删了 mod 而变，但 mods 目录变了 ——
    这正是"删掉第一个错的之后看不到剩下那些"的解法。 */
@@ -1143,30 +1221,44 @@ function renderResult(hit, cul, f, plan, also, audit){
   if(audit && audit.ok){
     const L = [];
     const item = (f) => `<span style="color:var(--txt-faint)">${esc(f)}</span>` +
-      ` <button class="mini" style="padding:1px 6px;font-size:10px;margin-left:4px" ` +
-      `data-reveal="${esc(f)}">定位</button>`;
+      ` <button class="mini" title="在资源管理器里定位并选中这个文件" ` +
+      `style="padding:1px 6px;font-size:10px;margin-left:4px" data-reveal="${esc(f)}">定位</button>`;
+    const badFiles = [];
 
     if(audit.mixed && audit.mixed.length){
       L.push(`<div style="color:var(--warn,#e0a34a);margin-bottom:4px">⚠ 混装 · ${audit.mixed.length} 个模组不能在 ${esc(audit.instanceLoader||"本实例加载器")} 上运行</div>`);
-      L.push(audit.mixed.map(m => item(m.file) + `<span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`).join("<br>"));
+      L.push(audit.mixed.map(m => { badFiles.push(m.file); return item(m.file) + `<span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`; }).join("<br>"));
     }
     if(audit.suspect && audit.suspect.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明文件，判定把握不大）</div>`);
-      L.push(audit.suspect.map(m => item(m.file)).join("<br>"));
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明文件，把握不大）</div>`);
+      L.push(audit.suspect.map(m => { badFiles.push(m.file); return item(m.file); }).join("<br>"));
     }
     if(audit.dupes && audit.dupes.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组（同���个 mod id 装了两份，加载器会直接拒绝启动）</div>`);
-      L.push(audit.dupes.map(d => d.files.map(f => item(f)).join("　+　")).join("<br>"));
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组（同一个模组装了两份，加载器会直接拒绝启动，保留新的删旧的）</div>`);
+      L.push(audit.dupes.map(d => {
+        const keep = pickNewer(d.files);
+        d.files.forEach(f => { if (f !== keep) badFiles.push(f); });
+        return d.files.map(f => item(f) + (f === keep
+          ? `<span style="color:#6fbf6f;font-size:10px"> ← 留这版（${mtimeOf(f)}）</span>`
+          : `<span style="color:var(--warn,#e0a34a);font-size:10px"> ← 删这版（${mtimeOf(f)}）</span>`)).join("　+　");
+      }).join("<br>"));
     }
+
+    const filter = buildFilter(badFiles);
     if(L.length){
       rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
         <span class="v"><span style="font-size:11px;line-height:1.9;word-break:break-all">${L.join("")}</span>
-        <span style="display:block;margin-top:5px;color:var(--txt-faint);font-size:10.5px;line-height:1.5">
-          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。</span>
+        <span style="display:block;margin-top:6px;color:var(--txt-faint);font-size:10.5px;line-height:1.6">
+          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。<br>
+          <b style="color:var(--txt-faint)">怎么在文件夹里一眼看出要删哪些：</b>点下面「复制筛选词」，
+          再到资源管理器的<b>搜索框</b>里 Ctrl+V，只剩这几个文件会显示出来。</span>
         <span class="btnrow" style="margin-top:6px">
-          <button class="mini pri" id="btnReaudit">重新体检</button>
+          <button class="mini pri" id="btnFilter" title="${esc(filter)}">复制筛选词</button>
+          <button class="mini" id="btnTodo" title="在 mods 文件夹里生成一个待删清单 txt">生成待删清单</button>
+          <button class="mini" id="btnReaudit">重新体检</button>
           <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
         </span></span></div>`);
+      LAST_AUDIT_BAD = badFiles;
     }else{
       rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
         <span class="v cn">已扫 ${audit.jarCount} 个 jar，没有混装或重复模组
@@ -1174,6 +1266,7 @@ function renderResult(hit, cul, f, plan, also, audit){
             <button class="mini" id="btnReaudit">重新体检</button>
             <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
           </span></span></div>`);
+      LAST_AUDIT_BAD = [];
     }
   }
   rows.push(`<div class="mini-row"><span class="k">Mod 名称</span><span class="v cn">${
@@ -1259,6 +1352,35 @@ function renderResult(hit, cul, f, plan, also, audit){
   if(bm) bm.onclick = async () => {
     const r = await window.guaguo.revealMods(curModsDir());
     if(!r.ok) toast(r.error || "打不开");
+  };
+
+  /* 「复制筛选词」—— 解决"文件夹里看不出哪个要删"的关键。
+     Explorer 搜索框粘上之后只剩这几个文件显示，一眼就能挑。
+     比在两个窗口之间来回比对文件名靠谱得多。 */
+  const bf = $("#btnFilter");
+  if(bf) bf.onclick = async () => {
+    const r = await window.guaguo.copyText(bf.getAttribute('title') || '');
+    if(!r.ok) { toast("复制失败：" + (r.error || "")); return; }
+    const d = await window.guaguo.revealMods(curModsDir());
+    toast("筛选词已复制。到资源管理器右上角的搜索框里 Ctrl+V，只剩要处理的文件会显示。", 6500);
+  };
+
+  /* 「生成待删清单」：在 mods 目录里放一个 txt，
+     打开文件夹第一眼就看得见，不用在两个窗口之间来回对照。 */
+  const bt = $("#btnTodo");
+  if(bt) bt.onclick = async () => {
+    bt.disabled = true;
+    try{
+      const r = await window.guaguo.writeTodo({
+        modsDir: curModsDir(),
+        instance: (LAST_RESULT && LAST_RESULT.audit || {}).instance,
+        files: LAST_AUDIT_BAD,
+        notes: ['混装的要换成对应加载器的版本；重复的只保留一个。'],
+      });
+      if(!r.ok){ toast("写入失败：" + (r.error || "")); return; }
+      await window.guaguo.revealMods(curModsDir());
+      toast("已在 mods 文件夹里生成「方块智算-待删清单.txt」，删完记得把这个 txt 也删掉", 6000);
+    } finally { bt.disabled = false; }
   };
 
   /* 「重新体检」：玩家要去 Explorer 删文件，删完必须能重扫。

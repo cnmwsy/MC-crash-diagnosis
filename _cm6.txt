@@ -1,0 +1,46 @@
+feat(ui): 解决"文件夹里看不出哪个模组要删" —— 复制筛选词 + 生成待删清单
+
+## 玩家反馈
+「现在是能打开，但是不标明的话怎么看得出来是哪个模组需要删掉」
+
+## 先查了能不能直接高亮：不能
+Electron 官方文档（electronjs.org / electron.js.cn）原文：
+    shell.showItemInFolder(fullPath)
+    在文件管理器中显示指定的文件。**如果可能，请选择文件。**
+    （英文原文：Show the given file in a file manager. **If possible, select the file.**）
+"如果可能" = best-effort。`explorer.exe /select,` 也只支持单文件。
+**没有可靠的多选高亮 API。** 这点得说清楚，别让人以为加了就能选中一片。
+
+## 换成"筛选"思路
+Explorer 搜索框粘一串词 → 只剩要处理的文件显示 → 一眼挑得出来。
+
+- **「复制筛选词」**：从待处理文件名里抽出最有辨识度的词，空格分隔，
+  复制走 + 打开 mods 文件夹，提示粘到搜索框
+- **「生成待删清单」**：在 mods 目录写一个「方块智算-待删清单.txt」，
+  打开文件夹第一眼就看得见，不用在两个窗口之间来回比对
+- 重复模组那几行现在直接标「留这版 / 删这版」+ 修改时间
+- 界面加了一句操作说明（原来只有按钮，没说怎么用）
+
+## 真实目录实测
+1.21.11-Forge_61.2.1：30 个 jar → 粘词后只显示 8 个，其中 7 个待处理。
+剩下的 22 个不用管。
+
+## 抽词逻辑踩了两次
+第一版按"最长"挑，从 mcw-bridges-3.1.2-mc26.3neoforge 里挑出了
+mc26.3neoforge —— 又长又脆（版本号+loader 揉一起），测试直接抓出来。
+改成：只收**不含数字**的段（带数字的都是版本号），并把相邻纯字母段
+**拼起来**（mcw + bridges → mcw-bridges，那才是模组真名）。
+
+第二版兜底逻辑把数字也剥了，`[1] 2.6.jar` 返回空字符串 ——
+那种文件会在筛选视图里彻底消失，比"词不够漂亮"糟得多。
+改成退回原名，保证是文件名的子串。
+
+## 新增
+- IPC: copy-text / write-todo / file-mtime；preload 同步
+- renderer: distinctWord / buildFilter / pickNewer / mtimeOf
+- test-locate-filter.js 31 项，其中真实实例那节会在真 mods 目录里
+  验"每个待删文件都能被自己的词搜到""筛选词不会误伤一大片"
+
+全量 17 个测试文件 705 项全绿。
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
