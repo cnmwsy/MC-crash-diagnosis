@@ -768,7 +768,17 @@ async function analyze(hold){
         else if(lm.modsDir) located = null;
       }catch(e){}
     }
-    if(located){ cul.file = located; dlog("已在磁盘定位：" + located.split(/[\\/]/).pop(), "ok"); }
+    if(located){
+      cul.file = located;
+      /* 元凶已经被隔离了 —— 得说出来，不然"在文件夹中显示"把玩家带到
+         一个他没预期的目录里，还以为 App 定位错了。 */
+      if(located.indexOf('方块智算-待处理') >= 0){
+        cul.inQuarantine = true;
+        dlog("该文件已被隔离（在「方块智算-待处理」里）", "ok");
+      } else {
+        dlog("已在磁盘定位：" + located.split(/[\\/]/).pop(), "ok");
+      }
+    }
     else dlog("未能在本机 mods 目录定位该文件","warn");
   }else{
     dlog("报告未点名具体模块","warn");
@@ -1433,14 +1443,30 @@ function renderResult(hit, cul, f, plan, also, audit){
     cul ? esc(cul.name || cul.id) + (cul.id && cul.name ? `<span style="color:var(--txt-faint);font-family:var(--mono);font-size:10.5px;display:block;margin-top:2px">${esc(cul.id)}</span>` : '')
        : '未点名具体模块'}</span></div>`);
   rows.push(`<div class="mini-row"><span class="k">文件路径</span><span class="v mono-sm">${
-    cul && cul.file ? esc(cul.file)
+    cul && cul.file ? esc(cul.file) + (cul.inQuarantine ? '<span style="display:block;margin-top:3px;color:var(--txt-faint)">这个文件已经被隔离到「方块智算-待处理」里了，不在 mods 里</span>' : '')
     : (cul && (cul.jarPath || cul.jar)
         ? esc(cul.jarPath || cul.jar) + (cul.jar && cul.jarPath ? '（未在本机 mods 目录定位到）' : '')
         : esc(f.instance || f.file || '拖入文件'))}</span></div>`);
   rows.push(`<div class="mini-row"><span class="k">错误位置</span><span class="v mono-sm">${
     evLine.n ? `报告第 ${evLine.n} 行` : '报告里没有可定位的特征行'}</span></div>`);
+  /* 版本对比。
+     ⚠️ 2026-10-01 修：原来显示的是 jarVer（模组**自己的**版本）跟 gameVer 比 ——
+     那根本不是一类东西。玩家看到的是"这个 jar 标称 ?，你的游戏是 1.21.11"：
+       ① "?" 是因为 jarVer 靠 `-X.Y.Z-Forge` 这种连字符命名去猜，
+          而真实文件名是 `Xaeros_Minimap_1.19.4_Forge_1.13.jar`（下划线），猜不到
+       ② 就算猜到了，拿模组版本 1.19.4 去比游戏版本 1.21.11 也是错的
+     报告里 FML 格式其实**已经写明了**该比什么：
+          Failure message: Mod xaerominimap requires minecraft 1.13.2
+          Currently, minecraft is 1.21.11
+     所以优先显示"要求 MC X" vs "你的 MC Y"，这个才是玩家要的对比。 */
   if(cul && cul.mismatch === true){
-    rows.push(`<div class="mini-row"><span class="k">版本</span><span class="v warn">这个 jar 标称 ${esc(cul.jarVer||"?")}，你的游戏是 ${esc(cul.gameVer||"?")}</span></div>`);
+    const need = cul.needMC, now = cul.gameVer;
+    let txt;
+    if(need && now) txt = `这个模组要求 MC ${esc(need)}，你的游戏是 ${esc(now)}`;
+    else if(need)     txt = `这个模组要求 MC ${esc(need)}`;
+    else if(cul.modVer && now) txt = `这个模组版本 ${esc(cul.modVer)}，你的游戏是 ${esc(now)}（模组版本和游戏版本不是一回事，请以模组主页为准）`;
+    else               txt = '这个模组的版本和你的游戏对不上';
+    rows.push(`<div class="mini-row"><span class="k">版本</span><span class="v warn">${txt}</span></div>`);
   }
   /* 「已解决」出口：crash-reports 是历史档案，修好了文件也不会自己消失。
      没有这个出口，用户修好了再打开还是同一份旧报告，界面永远停在 READY。 */
@@ -1451,11 +1477,27 @@ function renderResult(hit, cul, f, plan, also, audit){
         这份报告是 ${esc(agoOf(f.mtime))}留下的。标记后它不再算作「当前崩溃」；<br>
         同一处再崩一次会重新出现。</span></span></div>`);
   }
+  /* 元凶文件的按钮。
+     ⚠️ 2026-10-01 修：原来条件是 `cul && cul.file`，而 cul.file 取决于
+     locateModFile 有没有搜到那个 jar。玩家把问题模组删掉/隔离之后，
+     搜不到了 → **按钮整个消失**。文件没了按钮也没了，
+     玩家看到的现象是"文件位置打不开" —— 其实是静默消失，读起来跟坏了一样。
+     现在：只要点名出了模组，按钮就在。搜到了就定位到具体文件；
+     搜不到就退一步打开 mods 文件夹（玩家需要往里放回正确的版本）。 */
   rows.push(`<div class="mini-row" style="border-bottom:0"><span class="k"></span><span class="btnrow" style="margin:2px 0 0">
       ${evLine.n?`<button class="mini pri" id="btnJump">打开错误位置 · LINE ${evLine.n}</button>`:''}
-      ${cul&&cul.file?`<button class="mini" id="btnOpenJar">在文件夹中显示</button>`:''}
+      ${cul ? (cul.file
+          ? `<button class="mini" id="btnOpenJar">${cul.inQuarantine?'在隔离夹中显示':'在文件夹中显示'}</button>`
+          : `<button class="mini" id="btnOpenMods">那个文件已经不在了 · 打开 mods 文件夹</button>`)
+        : ''}
       <button class="mini" id="btnOpenRep">打开报告</button>
-    </span></div>`);
+    </span>
+    ${cul && !cul.file
+      ? '<span style="display:block;margin-top:5px;color:var(--txt-faint);font-size:10.5px;line-height:1.55">' +
+        '报告里点名的这个 jar 在本机找不到 —— 你多半已经把它删了或者隔离了。<br>' +
+        '要修好这个崩溃，得把<b>对应加载器的正确版本</b>放回 mods 文件夹。</span>'
+      : ''}
+  </div>`);
 
   el.innerHTML = `
     <div class="mini-card">${rows.join("")}</div>
@@ -1468,12 +1510,19 @@ function renderResult(hit, cul, f, plan, also, audit){
   const fx = $("#fxHd");
   if(fx) fx.onclick = () => $("#fxBox").classList.toggle("open");
 
-  // 打开错误位置 → 拉代码片段并高亮那一行
+  /* 打开错误位置 → 拉代码片段并高亮那一行 */
   const bj = $("#btnJump");
   if(bj) bj.onclick = async () => {
     const box = $("#codeBox");
     box.textContent = "正在载入报告片段…";
     $("#dockTag").textContent = "LOADING";
+    /* ⚠️ 2026-10-01 修：日志坞默认是**折叠**的（点标题栏才展开），
+       而这里原来加载完片段就把 dockTag 改成 "LINE 60" 收工，从没展开过它。
+       结果是片段确实读到了、渲染了，但塞在一个看不见的面板里 ——
+       玩家点一下"打开错误位置"，屏幕上什么变化都没有，只觉得"打不开"。
+       加载完必须把坞展开，否则等于没做。 */
+    const dock = $("#dock");
+    if(dock) dock.classList.add("open");
     const sn = await window.guaguo.snippet({ path:f.path, line:evLine.n, before:7, after:7 });
     if(!sn.ok){
       box.innerHTML = '<div class="empty">读取失败：' + esc(sn.error||"未知错误") + "</div>";
@@ -1486,6 +1535,14 @@ function renderResult(hit, cul, f, plan, also, audit){
     box.scrollTop = Math.max(0, (evLine.n - sn.from - 2) * 18);
     $("#dockTag").textContent = "LINE " + evLine.n;
   };
+  /* 文件已经不在了时的退路：把玩家送到 mods 文件夹，
+     他需要往里放回对应加载器的正确版本。 */
+  const bom = $("#btnOpenMods");
+  if(bom) bom.onclick = async () => {
+    const r = await window.guaguo.revealMods(curModsDir());
+    if(!r.ok) toast(r.error || "打不开");
+  };
+
   const bo = $("#btnOpenJar");
   if(bo) bo.onclick = async () => {
     /* ⚠️ 2026-10-01 修：cul.file 是**分析那一刻**解析出来的路径快照。

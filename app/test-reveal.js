@@ -115,6 +115,38 @@ ok('体检条目用事件绑定而不是逐个 onclick',
 ok('reveal 调用带 fallbackDir（不再裸传路径）',
    !/reveal\(cul\.file\)/.test(rjs), '还在裸传 cul.file');
 
+console.log('[8] ★ 玩家实测报的两个"打不开"');
+/* 注意断言怎么写：早先两条都栽在同一个毛病上 ——
+   ① `/dock\)\.classList/` 少写了中间的空格，实际是 `dock) dock.classList`
+   ② 拿 `这个 jar 标称` 全文搜，结果命中的是我**自己写的注释**
+      （注释里正好举了这个反例当说明）。所以静态断言要卡**代码**，
+      不是卡字面量 —— 卡 `${esc(cul.jarVer` 这种插值才靠谱。 */
+ok('★ 点「打开错误位置」会展开底部日志坞',
+   /\.classList\.add\("open"\)/.test(rjs), '加载片段后没展开 dock');
+ok('★ 展开动作确实在 btnJump 的处理函数里', (() => {
+  const i = rjs.indexOf('id="btnJump"');
+  const seg = rjs.slice(i, i + 1600);
+  return seg.indexOf('classList.add("open")') > 0 && seg.indexOf('guaguo.snippet') > 0;
+})(), 'btnJump 附近找不到展开动作');
+
+/* ② 「文件位置打不开」—— 按钮条件是 cul && cul.file。玩家把问题模组删掉之后，
+      locateModFile 搜不到，**按钮整个消失**。静默消失读起来跟坏了一样。 */
+ok('★ 搜不到文件时按钮不消失（改成打开 mods 文件夹）', /btnOpenMods/.test(rjs));
+ok('★ 搜不到文件时给出说明文字', /已经不在了|本机找不到/.test(rjs));
+ok('★ locateModFile 要搜隔离夹（玩家隔离过之后还能定位）',
+   /QUARANTINE_DIR/.test(fs.readFileSync(path.join(__dirname, 'mod-locator.js'), 'utf8')));
+ok('★ 隔离状态要如实标出来', /inQuarantine/.test(rjs));
+ok('★ mod-locator 导出了 isQuarantined', /isQuarantined/.test(
+   fs.readFileSync(path.join(__dirname, 'mod-locator.js'), 'utf8')));
+
+/* ③ 版本那行原来显示 jarVer（模组**自己的**版本）跟游戏版本比 —— 不是一类东西；
+      而且 jarVer 靠 `-X.Y.Z-Forge` 连字符命名去猜，真实文件名用下划线，猜出来是 "?"。 */
+ok('★ 版本行优先用报告里的 needMC', /要求 MC/.test(rjs));
+ok('★ 版本行的模板里不再插值 cul.jarVer', !/\$\{esc\(cul\.jarVer/.test(rjs),
+   '插值里还在用 jarVer');
+ok('★ 猜不到版本时不再显示 "?"', !/\$\{esc\(cul\.[a-zA-Z]*\|\?"\)\}/.test(rjs));
+ok('★ modVer 也用上了（报告里的 Mod Version 字段）', /cul\.modVer/.test(rjs));
+
 /* 清理 */
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
 
