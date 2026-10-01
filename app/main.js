@@ -592,10 +592,38 @@ ipcMain.handle('audit-instance', (_e, a) => {
   }
 });
 
-/* 打开崩溃日志所在文件夹 */
-ipcMain.handle('reveal', (_e, p) => {
-  try { shell.showItemInFolder(p); return { ok: true }; }
-  catch (e) { return { ok: false, error: String(e.message || e) }; }
+/* 在文件夹中定位文件
+   ⚠️ 2026-10-01 修：原来直接把路径丢给 shell.showItemInFolder，
+      文件不存在时它**静默什么都不做**且不抛异常，于是这里返回 ok:true ——
+      玩家看到的是"点了没反应"，界面也没法提示。
+      现在先查存在性：不在了就退回打开 mods 文件夹，如实告诉调用方。 */
+ipcMain.handle('reveal', (_e, a) => {
+  const p = (a && typeof a === 'object') ? a.path : a;
+  const dir = (a && typeof a === 'object') ? a.fallbackDir : null;
+  if(!p) return { ok: false, error: '没有路径' };
+  try{
+    if(fs.existsSync(p)){
+      shell.showItemInFolder(p);
+      return { ok: true, shown: 'file' };
+    }
+    if(dir && fs.existsSync(dir)){
+      shell.openPath(dir);
+      return { ok: true, shown: 'dir', error: '那个文件已经不在了（可能被你删掉了），已改为打开它所在的 mods 文件夹' };
+    }
+    return { ok: false, error: '文件和 mods 文件夹都找不到了，实例可能整个被移动或删除了' };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+});
+
+/* 单独打开 mods 文件夹（体检结果里每一条都要用） */
+ipcMain.handle('reveal-mods', (_e, p) => {
+  if(!p) return { ok: false, error: '没有路径' };
+  try{
+    if(!fs.existsSync(p)) return { ok: false, error: 'mods 文件夹不存在：' + p };
+    shell.openPath(p);
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 });
 
 /* 添加自定义游戏目录 */

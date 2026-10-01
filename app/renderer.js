@@ -177,6 +177,15 @@ async function init(){
   await refresh();
   await probeEnv();          // 环境探测层：先让用户看到"找到 / 没找到 MC 装在哪"
   dvIdle();
+  /* 切回窗口自动重扫 mods 目录。
+     玩家的实际流程是：点「定位」→ 切到 Explorer 删文件 → 切回来。
+     那一刻 mods 目录已经变了，界面还停在旧快照上，就会出现
+     "删掉第一个之后再也点不开、也看不到剩下那些错的"。
+     这里在切回来的瞬间补一次扫，不用玩家记得点「重新体检」。 */
+  window.addEventListener('focus', () => {
+    if(!LAST_RESULT || !(LAST_RESULT.audit && LAST_RESULT.audit.hasIssue)) return;
+    reaudit().catch(()=>{});
+  });
   if(/[?&]auto=1/.test(location.search)) analyzeFlow();
 }
 
@@ -655,6 +664,56 @@ async function analyze(hold){
 
 let LAST_RESULT = null;
 
+/* ── 实例体检的三个小工具 ──
+   mods 目录的绝对路径从报告路径倒推：<实例>/crash-reports/xxx.txt → <实例>/mods
+   为什么在渲染进程里拼而不是让主进程给：主进程那边审计结果里已经带了，
+   但渲染时这两处要在按钮回调里同步拿到，拼一份最省事，也不怕主进程没给。 */
+function curInstDir(){
+  const f = (LAST_RESULT && LAST_RESULT.f) || {};
+  if(!f.path) return null;
+  const p = String(f.path).replace(/[\\/]+/g, '/');
+  const i = p.lastIndexOf('/crash-reports/');
+  if(i < 0) return null;
+  return p.slice(0, i);
+}
+function curModsDir(){
+  const d = curInstDir();
+  if(!d) return null;
+  const sep = d.indexOf('/') === 0 ? '/' : '\\';
+  return d + sep + 'mods';
+}
+function joinMods(name){
+  const d = curModsDir();
+  if(!d || !name) return null;
+  const sep = d.indexOf('/') === 0 ? '/' : '\\';
+  return d + sep + name;
+}
+
+/* 重新体检：只重扫 mods 目录，不重跑整套崩溃分析。
+   崩溃报告本身不会因为删了 mod 而变，但 mods 目录变了 ——
+   这正是"删掉第一个错的之后看不到剩下那些"的解法。 */
+async function reaudit(){
+  const f = (LAST_RESULT && LAST_RESULT.f) || {};
+  if(!f.path){ toast("没有可体检的实例"); return; }
+  let a = null;
+  try{ a = await window.guaguo.auditInstance({ reportPath: f.path }); }
+  catch(e){ toast("体检失败：" + ((e && e.message) || e)); return; }
+  if(!a || !a.ok){ toast("体检失败：" + ((a && a.reason) || "未知原因")); return; }
+
+  const before = LAST_RESULT.audit || {};
+  const n0 = (before.mixed || []).length + (before.suspect || []).length + (before.dupes || []).length;
+  const n1 = (a.mixed || []).length + (a.suspect || []).length + (a.dupes || []).length;
+
+  LAST_RESULT.audit = a;
+  const { hit, also, cul, f: ff, plan } = LAST_RESULT;
+  /* 修复步骤里跟体检相关的部分要跟着重算，不然步骤会一直念叨已经删掉的旧文件名 */
+  LAST_RESULT.plan = buildPlan(hit, cul, also, a);
+  renderResult(hit, cul, ff, LAST_RESULT.plan, also, a);
+
+  if(n1 === 0) toast("重扫完成：mods 目录已经没有混装或重复模组了", 3600);
+  else toast("重扫完成：还剩 " + n1 + " 处问题（之前 " + n0 + " 处）", 3600);
+}
+
 /**
  * 「开始分析」的真实入口。
  * 顺序：后台跑完真实分析 → 用结果生成台词演一遍推演 → 浮层收起 → 出正式结果。
@@ -1075,29 +1134,46 @@ function renderResult(hit, cul, f, plan, also, audit){
 
   /* 实例体检：直接扫 mods 目录的结果。
      单独一栏而不是塞进「错误类型」，因为它不是从报告推出来的，
-     是直接看文件夹 —— 玩家会当成"另一回事"，混在一起会误解优先级。 */
+     是直接看文件夹 —— 玩家会当成"另一回事"，混在一起会误解优先级。
+
+     ⚠️ 2026-10-01 改：原来这栏是纯文本，玩家看到"3 个模组混装"却点不到任何一个，
+     只能自己去文件夹里一个个找。现在每一条都带「定位」按钮。
+     另外加了「重新体检」——玩家要去 Explorer 删文件，删完回来必须能重扫，
+     否则 App 永远停在旧快照，看不到剩下那些错的。 */
   if(audit && audit.ok){
     const L = [];
+    const item = (f) => `<span style="color:var(--txt-faint)">${esc(f)}</span>` +
+      ` <button class="mini" style="padding:1px 6px;font-size:10px;margin-left:4px" ` +
+      `data-reveal="${esc(f)}">定位</button>`;
+
     if(audit.mixed && audit.mixed.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin-bottom:4px">⚠ 混装 · ${audit.mixed.length} 个模组不属于 ${esc(audit.instanceLoader||"本实例加载器")}</div>`);
-      L.push(audit.mixed.map(m => `<span style="color:var(--txt-faint)">${esc(m.file)}</span><span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`).join("<br>"));
+      L.push(`<div style="color:var(--warn,#e0a34a);margin-bottom:4px">⚠ 混装 · ${audit.mixed.length} 个模组不能在 ${esc(audit.instanceLoader||"本实例加载器")} 上运行</div>`);
+      L.push(audit.mixed.map(m => item(m.file) + `<span style="color:var(--warn,#e0a34a);font-size:10px"> ${esc(m.reason)}</span>`).join("<br>"));
     }
     if(audit.suspect && audit.suspect.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明）</div>`);
-      L.push(audit.suspect.map(m => `<span style="color:var(--txt-faint)">${esc(m.file)}</span>`).join("<br>"));
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明文件，判定把握不大）</div>`);
+      L.push(audit.suspect.map(m => item(m.file)).join("<br>"));
     }
     if(audit.dupes && audit.dupes.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组</div>`);
-      L.push(audit.dupes.map(d => d.files.map(esc).join("　+　")).join("<br>"));
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组（同���个 mod id 装了两份，加载器会直接拒绝启动）</div>`);
+      L.push(audit.dupes.map(d => d.files.map(f => item(f)).join("　+　")).join("<br>"));
     }
     if(L.length){
       rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
-        <span class="v"><span style="font-size:11px;line-height:1.65;word-break:break-all">${L.join("")}</span>
+        <span class="v"><span style="font-size:11px;line-height:1.9;word-break:break-all">${L.join("")}</span>
         <span style="display:block;margin-top:5px;color:var(--txt-faint);font-size:10.5px;line-height:1.5">
-          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。</span></span></div>`);
+          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。</span>
+        <span class="btnrow" style="margin-top:6px">
+          <button class="mini pri" id="btnReaudit">重新体检</button>
+          <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
+        </span></span></div>`);
     }else{
       rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
-        <span class="v cn">已扫 ${audit.jarCount} 个 jar，没有混装或重复模组</span></div>`);
+        <span class="v cn">已扫 ${audit.jarCount} 个 jar，没有混装或重复模组
+          <span class="btnrow" style="margin-top:6px">
+            <button class="mini" id="btnReaudit">重新体检</button>
+            <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
+          </span></span></div>`);
     }
   }
   rows.push(`<div class="mini-row"><span class="k">Mod 名称</span><span class="v cn">${
@@ -1157,8 +1233,45 @@ function renderResult(hit, cul, f, plan, also, audit){
     box.scrollTop = Math.max(0, (evLine.n - sn.from - 2) * 18);
     $("#dockTag").textContent = "LINE " + evLine.n;
   };
-  const bo = $("#btnOpenJar"); if(bo) bo.onclick = () => window.guaguo.reveal(cul.file);
+  const bo = $("#btnOpenJar");
+  if(bo) bo.onclick = async () => {
+    /* ⚠️ 2026-10-01 修：cul.file 是**分析那一刻**解析出来的路径快照。
+       玩家把那个 jar 删掉之后，这个路径就失效了 —— 原来点击完全没反应
+       （shell.showItemInFolder 对不存在的路径静默无反应，不抛异常）。
+       现在带 fallbackDir：文件不在了自动退回打开 mods 文件夹。 */
+    const r = await window.guaguo.reveal({ path: cul.file, fallbackDir: curModsDir() });
+    if(!r.ok) toast(r.error || "打不开");
+    else if(r.shown === 'dir') toast(r.error, 4200);
+  };
   const br = $("#btnOpenRep"); if(br) br.onclick = () => window.guaguo.openPath(f.path);
+
+  /* 实例体检：每一条的「定位」按钮。
+     用事件委托而不是逐个绑 onclick —— 重新体检会整块重渲染，
+     逐个绑的回调会随旧 DOM 一起丢掉，这正是原来"点一次之后就没反应"的成因。 */
+  el.querySelectorAll('[data-reveal]').forEach(b => {
+    b.onclick = async () => {
+      const r = await window.guaguo.reveal({ path: joinMods(b.getAttribute('data-reveal')), fallbackDir: curModsDir() });
+      if(!r.ok) toast(r.error || "打不开");
+      else if(r.shown === 'dir') toast(r.error, 4200);
+    };
+  });
+  const bm = $("#btnOpenModsDir");
+  if(bm) bm.onclick = async () => {
+    const r = await window.guaguo.revealMods(curModsDir());
+    if(!r.ok) toast(r.error || "打不开");
+  };
+
+  /* 「重新体检」：玩家要去 Explorer 删文件，删完必须能重扫。
+     不重扫的话 App 永远停在旧快照，看不到剩下那几个错的 —— 那等于体检白做。 */
+  const ba = $("#btnReaudit");
+  if(ba) ba.onclick = async () => {
+    ba.disabled = true; const old = ba.textContent; ba.textContent = "正在重扫…";
+    try{
+      await reaudit();
+    }finally{
+      ba.disabled = false; ba.textContent = old;
+    }
+  };
   /* 「返回」只把诊断过程栏收回待机，保留已生成的报告供查阅 */
   $("#btnAgain").onclick = () => { resetScan(); toast("已回到待机，报告保留在右侧"); };
 

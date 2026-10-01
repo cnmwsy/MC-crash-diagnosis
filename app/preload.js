@@ -8,8 +8,11 @@ contextBridge.exposeInMainWorld('guaguo', {
   scan:      ()      => ipcRenderer.invoke('scan'),
   /* 读取指定报告全文 */
   read:      (p)     => ipcRenderer.invoke('read', p),
-  /* 在文件管理器中定位 */
-  reveal:    (p)     => ipcRenderer.invoke('reveal', p),
+  /* 在文件管理器中定位。传 {path, fallbackDir}：文件不在了就退回打开目录，
+     原来不查存在性，文件被删后点击完全没反应还不报错。 */
+  reveal:    (a)     => ipcRenderer.invoke('reveal', a),
+  /* 单独打开 mods 文件夹 */
+  revealMods: (p)   => ipcRenderer.invoke('reveal-mods', p),
   /* 让用户挑一个游戏目录 */
   pickRoot:  ()      => ipcRenderer.invoke('pick-root'),
   /* 读当前自定义目录配置 */
