@@ -38,8 +38,8 @@ out.push('带行级排除的卦 (' + gua.filter(g => g.exclude && g.exclude.leng
 const head = fs.readFileSync(P).slice(0, 400000).toString('latin1');
 ['match-gua.js', 'divine.js', 'gua.json', 'renderer.js', 'index.html', 'log-decode.js',
  'debug-timeline.js', 'env-probe.js', 'main.js', 'preload.js', 'mod-locator.js',
- 'instance-audit.js', 'zip-entries.js'].forEach(f => { if (!head.includes(f)) missing.push(f); });
-out.push('打包清单: ' + (missing.length ? '★ 缺 ' + missing.join(', ') : '13 个必需文件齐全'));
+ 'instance-audit.js', 'zip-entries.js', 'quarantine-mods.js'].forEach(f => { if (!head.includes(f)) missing.push(f); });
+out.push('打包清单: ' + (missing.length ? '★ 缺 ' + missing.join(', ') : '14 个必需文件齐全'));
 
 /* 与源码对账 */
 const src = JSON.parse(fs.readFileSync(path.join(__dirname, 'gua.json'), 'utf8'));
