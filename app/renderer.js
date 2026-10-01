@@ -691,64 +691,23 @@ function joinMods(name){
 
 /* 体检发现的待处理文件名，给结果页那一栏用 */
 let LAST_AUDIT_BAD = [];
+/* 已经隔离出去的文件。null = 还没隔离过或已经清空 */
+let LAST_QUARANTINE = null;
 
-/* 从文件名里抽出"足够独特、能在文件夹里搜到"的那个词。
-   Explorer 搜索框是子串匹配，所以要挑**最有辨识度**的那一段：
-   - 去掉 [中文显示名] 前缀（那是整合包作者加的，不是模组本体）
-   - 去掉扩展名和所有版本号
-   - 取剩下最长的一段连续字母数字/下划线
-   混装模组基本都是靠文件名里的 -fabric- / -neoforge- 认出来的，
-   所以优先保留 loader 标记附近的词。 */
-function distinctWord(fname){
-  const bare = String(fname).replace(/^\[[^\]]*\]\s*/, '').replace(/\.jar(\.disabled)?$/i, '');
-  /* 先按加载器标记切：xxx-fabric-1.21.11-21.11.0.32 → 取 fabric 前后的词 */
-  const seg = bare.split(/[-_+](?:fabric|forge|neoforge|quilt)[-_+]/i).filter(Boolean);
-  let best = '';
-  for(const s of seg){
-    const parts = s.split(/[-_+]/);
-    let run = [];
-    const flush = () => {
-      if(!run.length) return;
-      const joined = run.join('-');            // mcw + bridges → mcw-bridges（模组真名）
-      if(joined.length > best.length) best = joined;
-      run = [];
-    };
-    for(const x of parts){
-      /* 只收**不含数字**的段。带数字的都是版本号，
-         拿版本号当搜索词既没意义又容易误伤别的文件。
-         （第一版按长度挑，结果从 mcw-bridges-3.1.2-mc26.3neoforge 里
-           挑出了 mc26.3neoforge —— 又长又脆，测试直接抓出来了） */
-      if(x && /[a-z一-龥]/i.test(x) && !/\d/.test(x)) run.push(x);
-      else flush();
-    }
-    flush();
-  }
-  /* 兜底：文件名里压根没有字母段（比如 "[1] 2.6.jar"），
-     就退回用去掉扩展名的原名 —— 它至少保证是文件名的子串，搜得到。
-     早先这里把数字也剥了，结果返回空字符串，
-     那种文件会在筛选视图里彻底消失，比"词不够漂亮"糟得多。 */
-  if(!best){
-    const raw = String(fname).replace(/^\[[^\]]*\]\s*/, '').replace(/\.jar(\.disabled)?$/i, '');
-    best = raw || String(fname);
-  }
-  return best;
+/* 隔离夹里那份 txt 要写"为什么"，所以把原因整理成一句话一条 */
+function buildReasons(audit){
+  if(!audit) return [];
+  const out = [];
+  if(audit.mixed && audit.mixed.length)
+    out.push('混装：' + audit.mixed.length + ' 个模组只能在别的加载器上跑，在 ' + (audit.instanceLoader || '本实例加载器') + ' 上不起作用');
+  if(audit.suspect && audit.suspect.length)
+    out.push('疑似混装：' + audit.suspect.length + ' 个（读不到 jar 内的声明文件，把握不大，你自己确认）');
+  if(audit.dupes && audit.dupes.length)
+    out.push('重复：' + audit.dupes.length + ' 组同一个模组装了两份，加载器会因为 mod id 重复直接拒绝启动');
+  return out;
 }
 
-/* 生成能粘到 Explorer 搜索框里的筛选词。
-   Explorer 搜索框把多个词当"任一匹配"，所以空格分隔刚好。 */
-function buildFilter(files){
-  const ws = [];
-  for(const f of files){
-    const w = distinctWord(f);
-    if(w && w.length >= 3 && ws.indexOf(w) < 0) ws.push(w);
-    if(ws.length >= 12) break;          // 太多词反而不好用
-  }
-  return ws.join(' ');
-}
-
-/* 重复模组里留哪个？
-   优先留新的那个（版本号大的 / 文件修改时间新的），
-   因为升级时通常是新版覆盖进来、旧版忘了删。 */
+/* 重复模组里留哪个？优先留版本号大的那个（升级时通常是新覆盖旧、旧忘删）。 */
 function pickNewer(files){
   let best = files[0], bestScore = -1;
   for(const f of files){
@@ -769,8 +728,9 @@ function mtimeOf(fname){
 
 /* 重新体检：只重扫 mods 目录，不重跑整套崩溃分析。
    崩溃报告本身不会因为删了 mod 而变，但 mods 目录变了 ——
-   这正是"删掉第一个错的之后看不到剩下那些"的解法。 */
-async function reaudit(){
+   这正是"删掉第一个错的之后看不到剩下那些"的解法。
+   quiet=true 时不弹提示（隔离/还原流程里由调用方自己说）。 */
+async function reaudit(quiet){
   const f = (LAST_RESULT && LAST_RESULT.f) || {};
   if(!f.path){ toast("没有可体检的实例"); return; }
   let a = null;
@@ -788,6 +748,7 @@ async function reaudit(){
   LAST_RESULT.plan = buildPlan(hit, cul, also, a);
   renderResult(hit, cul, ff, LAST_RESULT.plan, also, a);
 
+  if(quiet) return;
   if(n1 === 0) toast("重扫完成：mods 目录已经没有混装或重复模组了", 3600);
   else toast("重扫完成：还剩 " + n1 + " 处问题（之前 " + n0 + " 处）", 3600);
 }
@@ -1210,6 +1171,24 @@ function renderResult(hit, cul, f, plan, also, audit){
       <span style="display:block;margin-top:4px;color:var(--txt-faint);font-size:10.5px">先按上面主因处理，没解决再逐个排查</span></span></div>`);
   }
 
+  /* 隔离之后的状态面板。
+     隔离完 App 自己的任务就完成了 —— 剩下的交给玩家：
+     打开文件夹看一眼，确认不要了就删掉整个文件夹（或者直接点这儿的按钮丢回收站）。 */
+  const q = LAST_QUARANTINE;
+  if(q && q.dir){
+    rows.push(`<div class="mini-row"><span class="k">已隔离<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">QUARANTINE</span></span>
+      <span class="v"><span class="cn">${q.moved.length} 个文件已经移出 mods，放在
+        <span class="mono-sm">${esc(q.dir.split(/[\\/]/).pop())}</span> 文件夹里（mods 的上一层）。<br>
+        mods 目录现在少了这些文件，重新开游戏就不会再加载它们。</span>
+        <span class="btnrow" style="margin-top:7px">
+          <button class="mini pri" id="btnTrashQ" title="把整个文件夹丢进回收站（可从回收站恢复）">删掉整个文件夹</button>
+          <button class="mini" id="btnOpenQ">打开看看</button>
+          <button class="mini" id="btnRestore">全部还原</button>
+        </span>
+        <span style="display:block;margin-top:4px;color:var(--txt-faint);font-size:10.5px">
+          删掉的是回收站不是硬删除，弄错了还能捞回来。</span></span></div>`);
+  }
+
   /* 实例体检：直接扫 mods 目录的结果。
      单独一栏而不是塞进「错误类型」，因为它不是从报告推出来的，
      是直接看文件夹 —— 玩家会当成"另一回事"，混在一起会误解优先级。
@@ -1244,19 +1223,14 @@ function renderResult(hit, cul, f, plan, also, audit){
       }).join("<br>"));
     }
 
-    const filter = buildFilter(badFiles);
     if(L.length){
       rows.push(`<div class="mini-row"><span class="k">实例体检<br><span style="font-size:9.5px;color:var(--txt-faint);font-weight:400">MODS 目录</span></span>
         <span class="v"><span style="font-size:11px;line-height:1.9;word-break:break-all">${L.join("")}</span>
         <span style="display:block;margin-top:6px;color:var(--txt-faint);font-size:10.5px;line-height:1.6">
-          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的，修好当前问题后才会撞上。<br>
-          <b style="color:var(--txt-faint)">怎么在文件夹里一眼看出要删哪些：</b>点下面「复制筛选词」，
-          再到资源管理器的<b>搜索框</b>里 Ctrl+V，只剩这几个文件会显示出来。</span>
-        <span class="btnrow" style="margin-top:6px">
-          <button class="mini pri" id="btnFilter" title="${esc(filter)}">复制筛选词</button>
-          <button class="mini" id="btnTodo" title="在 mods 文件夹里生成一个待删清单 txt">生成待删清单</button>
+          崩溃报告只说第一个撞上的问题。这些是直接扫 mods 目录发现的。</span>
+        <span class="btnrow" style="margin-top:7px">
+          <button class="mini pri" id="btnQuarantine" title="把这 ${badFiles.length} 个文件移出 mods，放进一个文件夹">隔离这 ${badFiles.length} 个文件</button>
           <button class="mini" id="btnReaudit">重新体检</button>
-          <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
         </span></span></div>`);
       LAST_AUDIT_BAD = badFiles;
     }else{
@@ -1264,7 +1238,6 @@ function renderResult(hit, cul, f, plan, also, audit){
         <span class="v cn">已扫 ${audit.jarCount} 个 jar，没有混装或重复模组
           <span class="btnrow" style="margin-top:6px">
             <button class="mini" id="btnReaudit">重新体检</button>
-            <button class="mini" id="btnOpenModsDir">打开 mods 文件夹</button>
           </span></span></div>`);
       LAST_AUDIT_BAD = [];
     }
@@ -1354,33 +1327,78 @@ function renderResult(hit, cul, f, plan, also, audit){
     if(!r.ok) toast(r.error || "打不开");
   };
 
-  /* 「复制筛选词」—— 解决"文件夹里看不出哪个要删"的关键。
-     Explorer 搜索框粘上之后只剩这几个文件显示，一眼就能挑。
-     比在两个窗口之间来回比对文件名靠谱得多。 */
-  const bf = $("#btnFilter");
-  if(bf) bf.onclick = async () => {
-    const r = await window.guaguo.copyText(bf.getAttribute('title') || '');
-    if(!r.ok) { toast("复制失败：" + (r.error || "")); return; }
-    const d = await window.guaguo.revealMods(curModsDir());
-    toast("筛选词已复制。到资源管理器右上角的搜索框里 Ctrl+V，只剩要处理的文件会显示。", 6500);
-  };
-
-  /* 「生成待删清单」：在 mods 目录里放一个 txt，
-     打开文件夹第一眼就看得见，不用在两个窗口之间来回对照。 */
-  const bt = $("#btnTodo");
-  if(bt) bt.onclick = async () => {
-    bt.disabled = true;
+  /* ── 隔离：把有问题的文件移出 mods，放进一个文件夹 ──
+     这是玩家提的需求：「把有问题的文件放进新建的文件夹，一键删掉这个文件夹」。
+     比"复制筛选词再粘到搜索框"直观得多，不用动脑子也不用比对文件名。
+     隔离夹放在**实例根目录**而不是 mods 里 —— Forge 不递归扫 mods 子目录，
+     放里面可能让加载器当成非法模组（详见 main.js quarantine-mods 的注释）。 */
+  const bq = $("#btnQuarantine");
+  if(bq) bq.onclick = async () => {
+    const files = LAST_AUDIT_BAD || [];
+    if(!files.length){ toast("没有要隔离的文件"); return; }
+    const first = files[0];
+    if(!confirm(
+      '把 ' + files.length + ' 个有问题的模组移出 mods 文件夹：\n\n' +
+      files.slice(0, 8).map(f => '  · ' + f).join('\n') +
+      (files.length > 8 ? '\n  …还有 ' + (files.length - 8) + ' 个' : '') +
+      '\n\n它们会被移到实例根目录的「方块智算-待处理」文件夹里，\n' +
+      '随时可以点「全部还原」搬回来。\n\n继续？'
+    )) return;
+    bq.disabled = true; bq.textContent = "正在隔离…";
     try{
-      const r = await window.guaguo.writeTodo({
+      const r = await window.guaguo.quarantine({
         modsDir: curModsDir(),
         instance: (LAST_RESULT && LAST_RESULT.audit || {}).instance,
-        files: LAST_AUDIT_BAD,
-        notes: ['混装的要换成对应加载器的版本；重复的只保留一个。'],
+        files,
+        reasons: buildReasons(LAST_RESULT && LAST_RESULT.audit),
       });
-      if(!r.ok){ toast("写入失败：" + (r.error || "")); return; }
-      await window.guaguo.revealMods(curModsDir());
-      toast("已在 mods 文件夹里生成「方块智算-待删清单.txt」，删完记得把这个 txt 也删掉", 6000);
-    } finally { bt.disabled = false; }
+      if(!r.ok && !r.moved){ toast("隔离失败：" + (r.error || "")); return; }
+      LAST_QUARANTINE = { dir: r.dir, moved: r.moved || [], skipped: r.skipped || [], failed: r.failed || [] };
+      await reaudit(true);
+      await window.guaguo.revealMods(LAST_QUARANTINE.dir);
+      const n = LAST_QUARANTINE.moved.length;
+      const extra = [];
+      if(LAST_QUARANTINE.skipped.length) extra.push(LAST_QUARANTINE.skipped.length + ' 个没动');
+      if(LAST_QUARANTINE.failed.length) extra.push(LAST_QUARANTINE.failed.length + ' 个失败');
+      toast("已移出 " + n + " 个文件" + (extra.length ? '（' + extra.join('，') + '）' : '') +
+            '，文件夹已经打开。看一眼没问题就点「删掉整个文件夹」', 6000);
+    } finally { bq.disabled = false; bq.textContent = "隔离这 " + files.length + " 个文件"; }
+  };
+
+  /* 删掉整个隔离夹 —— 丢回收站，不是硬删 */
+  const btq = $("#btnTrashQ");
+  if(btq) btq.onclick = async () => {
+    if(!LAST_QUARANTINE || !LAST_QUARANTINE.dir) return;
+    if(!confirm('把「' + LAST_QUARANTINE.dir.split(/[\\/]/).pop() + '」整个丢进回收站？\n\n' +
+                '回收站里还能捞回来。')) return;
+    const r = await window.guaguo.trashFolder(LAST_QUARANTINE.dir);
+    if(!r.ok){ toast("删除失败：" + (r.error || "")); return; }
+    LAST_QUARANTINE = null;
+    await reaudit(true);
+    toast("已删掉。mods 目录现在是干净的，可以再开游戏试试", 4500);
+  };
+
+  const boq = $("#btnOpenQ");
+  if(boq) boq.onclick = async () => {
+    const r = await window.guaguo.revealMods(LAST_QUARANTINE && LAST_QUARANTINE.dir);
+    if(!r.ok) toast(r.error || "打不开");
+  };
+
+  const brs = $("#btnRestore");
+  if(brs) brs.onclick = async () => {
+    if(!LAST_QUARANTINE || !LAST_QUARANTINE.dir) return;
+    if(!confirm('把隔离夹里的文件都搬回 mods 文件夹？')) return;
+    brs.disabled = true;
+    try{
+      const r = await window.guaguo.restore({ dir: LAST_QUARANTINE.dir, modsDir: curModsDir() });
+      if(!r.ok){ toast("还原失败：" + (r.error || "")); return; }
+      const msg = '已还原 ' + r.back.length + ' 个文件' +
+        (r.fail.length ? '，' + r.fail.length + ' 个没搬（mods 里有同名）' : '') +
+        (r.cleaned ? '，空的隔离夹也清掉了' : '');
+      LAST_QUARANTINE = null;
+      await reaudit(true);
+      toast(msg, 4500);
+    } finally { brs.disabled = false; }
   };
 
   /* 「重新体检」：玩家要去 Explorer 删文件，删完必须能重扫。

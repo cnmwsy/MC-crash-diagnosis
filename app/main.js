@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const modLocator = require('./mod-locator');
+const quar = require('./quarantine-mods');
 const { auditInstance } = require('./instance-audit');
 const debugTimeline = require('./debug-timeline');
 const { decodeLog } = require('./log-decode');
@@ -624,6 +625,30 @@ ipcMain.handle('reveal-mods', (_e, p) => {
     shell.openPath(p);
     return { ok: true };
   } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+/* 隔离 / 还原：逻辑在 quarantine-mods.js（纯 fs，可以单测）。
+   这里只做 IPC 转发。隔离夹为什么放在实例根目录而不是 mods 里面、
+   为什么不覆盖同名文件，都写在那个文件顶部。 */
+ipcMain.handle('quarantine-mods', (_e, a) => {
+  if(!a) return { ok: false, error: '参数不对' };
+  return quar.quarantine(a.modsDir, a.files, {
+    targetDir: a.targetDir, instance: a.instance, reasons: a.reasons
+  });
+});
+
+ipcMain.handle('restore-mods', (_e, a) => {
+  if(!a) return { ok: false, error: '参数不对' };
+  return quar.restore(a.dir, a.modsDir);
+});
+
+/* 整个文件夹丢进回收站（不是硬删除，用户还能从回收站捞回来） */
+ipcMain.handle('trash-folder', async (_e, p) => {
+  if(!p) return { ok: false, error: '没有路径' };
+  try{
+    if(!fs.existsSync(p)) return { ok: false, error: '文件夹已经不在了' };
+    await shell.trashItem(p);
+    return { ok: true };
+  } catch(e){ return { ok: false, error: String(e && e.message || e) }; }
 });
 
 /* 读文件修改时间（重复模组里判断哪份是新的） */

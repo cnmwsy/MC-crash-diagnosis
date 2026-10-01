@@ -1,0 +1,52 @@
+feat(quarantine): 一键隔离到文件夹，替代"复制筛选词"方案
+
+## 玩家反馈
+「复制筛选的方式感觉还是有点麻烦，根本看不懂，按键也不够简单。
+  我想要的是能直接排列出那些文件的。把有问题的文件放到新建的文件夹里，
+  在那里面新建那个，这样子只需要一键删除这个文件夹就可以了。」
+
+## 做了什么
+把有问题的 jar **移出 mods**，放进一个文件夹，玩���一次删掉一个夹。
+隔离前会列清单二次确认，隔离后自动开文件夹并给出三个出口：
+  · 删掉整个文件夹（丢**回收站**，不是硬删除，捞得回来）
+  · 打开看看
+  · 全部还原（连空夹一起清掉）
+重复模组那几行还标「留这版 / 删这版」+ 修改时间。
+
+## ⚠️ 隔离夹放在实例根目录，**不在 mods 里面**
+玩家原话是"在里面新建一个文件夹"，但那样有风险。查证：
+  "Forge does not recursively scan subdirectories inside the mods folder.
+   Mods placed inside extra folders will be ignored or cause partial loading
+   failures." —— techyorker.com 关于 Forge JavaFML
+  "A correct mods folder contains only .jar files, not nested directories."
+我们自己的卦库「解囊」卦讲的也是这件事：mods 里出现文件夹，加载器
+可能当成非法模组。诊断工具最不该做的就是把用户的游戏搞起不来。
+所以放 mods 的上一层，代价只是玩家往上退一格。已在测试里断言
+"mods 里没有多出子文件夹"。
+
+## 逻辑抽成独立模块
+quarantine-mods.js（纯 fs，不碰 electron）—— 因为这个功能会**真的移动
+用户的模组文件**，写在 main.js 里就只能靠点界面验，而界面最难验。
+test-quarantine.js 直接 require 它，**不复刻**。
+上一轮就是复刻了才出的问题：测试里那份逻辑少了一行 mods 存在性检查，
+"测试通过"但产品其实会把不存在的目录建出来。
+
+## 顺手修掉一个真 bug
+mods 目录不存在时，旧代码直接 mkdirSync(隔离夹, {recursive:true})，
+结果把一整条假实例路径建了出来，然后"成功"了 0 个文件 ——
+没干活还说成功，比报错更坏。现在先检查再动手，测试里也钉死了。
+
+## 死代码一并清掉
+玩家否掉的是"复制筛选词"方案，所以 distinctWord / buildFilter /
+copy-text / write-todo IPC / writeTodo / copyText preload 全部删除，
+test-locate-filter.js 也移除（里面还有价值的 pickNewer 测试挪进了
+test-quarantine.js）。留着只会让下一个人以为那套还在用。
+
+## 验证
+test-quarantine.js 60 项，跑在临时目录上不碰玩家真实实例：
+基本隔离 / mods 里没多出目录 / 同名不覆盖不丢（隔离和还原两个方向）/
+边界（mods 不存在、文件不存在、空列表、参数不对）/
+连续两轮隔离一次全还原 / 静态断言界面接上了。
+全量 17 个测试文件 734 项全绿。
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
