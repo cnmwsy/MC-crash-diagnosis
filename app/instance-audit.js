@@ -66,15 +66,31 @@ function fromName(fname) {
   return [...new Set(out)];
 }
 
-/* ── 模组基名：剥掉 [显示名]、加载器标记、版本号，用来查重复 ──
-   只用于"同一个模组装了多份"的判断，**不用于**推 MC 版本。 */
+/* ── 模组基名：剥掉 [显示名]、加载器标记、所有版本号，用来查重复 ──
+   只用于"同一个模组装了多份"的判断，**不用于**推 MC 版本。
+
+   ⚠️ 这里踩过坑：早先只剥了**末尾那一段**版本号，结果：
+       BiomesOPlenty-fabric-1.21.11-21.11.0.32.jar  → "biomesoplenty-1.21.11"
+       BiomesOPlenty-neoforge-26.3-26.3.0.0.11.jar  → "biomesoplenty-26.3"
+       同一个模组的两个加载器版本归一化后 key 不同 → 分不到一组 → 重复漏报。
+       中间的 MC 版本（1.21.11 / 26.3）留下来了。
+   现在改成剥掉**所有** -数字 段。 */
 function baseName(fname) {
   return String(fname)
-    .replace(/^\[[^\]]*\]\s*/, '')
-    .replace(/[-_+](?:fabric|forge|neoforge|quilt)[-_.]?/gi, '-')
-    .replace(/[-_+]mc(?:raft)?[-_.]?\d[\d.]*/gi, '-')
-    .replace(/[-_+]\d[\d.+]*(?:\.jar|\.disabled)?$/i, '')
-    .replace(/[-_.]+$/, '')
+    .replace(/^\[[^\]]*\]\s*/, '')                                   // [中文显示名] 前缀
+    .replace(/\.jar(\.disabled)?$/i, '')                             // 扩展名先去掉，后面好处理
+    .replace(/[-_+](?:fabric|forge|neoforge|quilt)/gi, '')            // -fabric / -forge / -neoforge
+    .replace(/[-_+]?(?:mc|forge|fabric|neoforge|quilt)\d[\d.]*/gi, '')// mc1.21.11 这种和 loader 黏着的
+    .replace(/[-_+]\d[\d.]*/g, '')                                   // ★ 所有版本号段，不只是最后一段
+    /* loader 有时是**黏在结尾**的，前面没有分隔符：
+         mcw-bridges-3.1.2-mc1.21.11forge.jar
+       剥掉 -mc1.21.11 之后剩下 "...3.1.2forge"，再剥版本号就只剩
+       "mcw-bridgesforge" —— 两个加载器版本归一化后 key 依然不同。
+       所以补一条"结尾 loader 词"规则。只在结尾剥，
+       免得把 Forgeworks / Quilted 这类真带字的模组名砍掉。 */
+    .replace(/(?:neoforge|fabric|forge|quilt)$/i, '')
+    .replace(/[-_+.]+/g, '')                                          // 收尾清理
+    .replace(/\.(?:forge|fabric|neoforge|quilt)$/i, '')
     .toLowerCase();
 }
 
@@ -155,9 +171,7 @@ function auditInstance(instDir, opt) {
     }
   }
 
-  /* ── 重复模组 ──
-     同一模组多份是实打实的问题（Forge 会因为重复 mod id 直接拒绝启动），
-     所以这里**不**看置信度，只要基名归一后撞上就算。 */
+  /* 重复模组 */
   const groups = new Map();
   for (const it of items) {
     const b = baseName(it.file);
@@ -168,6 +182,29 @@ function auditInstance(instDir, opt) {
   }
   const dupes = [...groups.entries()].filter(([, v]) => v.length > 1).map(([k, v]) => ({ key: k, files: v }));
 
+  /* ── 「整个模组会被移走」预警 ──
+     一份 mod 在整合包里往往有多个加载器的版本（CurseForge 会把
+     -fabric- / -forge- / -neoforge- 都下下来）。在 Forge 实例里，
+     这些"别的加载器版本"全都会被判成要移走。
+     如果**一个都不剩**，隔离完这个模组就从整合包里彻底消失了 ——
+     而玩家真正想要的是"换成能用的那版"，不是"把这个模组删了"。
+
+     实测就撞上了：玩家实例里 BiomesOPlenty 装了 fabric 和 neoforge 两版，
+     没有 forge 版，两版都会被判成混装 → 全移走 → 模组消失。
+     这种必须提前说，不能等移完了才告诉用户。 */
+  const flagged = new Set();
+  mixed.forEach(m => flagged.add(m.file));
+  suspect.forEach(m => flagged.add(m.file));
+  dupes.forEach(d => {
+    const v = d.files.map(f => ({ f, n: versionOf(f) })).sort((a, b) => b.n - a.n);
+    v.slice(1).forEach(x => flagged.add(x.f));          // 重复组里保留最新那个
+  });
+  const orphans = [];
+  groups.forEach((files) => {
+    if (files.length < 2) return;
+    if (files.every(f => flagged.has(f))) orphans.push({ files });
+  });
+
   return {
     instance: path.basename(instDir),
     instanceLoader: instLoader,
@@ -175,9 +212,15 @@ function auditInstance(instDir, opt) {
     jarCount: jars.length,
     scanned: items.length,
     skipped,
-    mixed, suspect, dupes,
-    hasIssue: mixed.length > 0 || suspect.length > 0 || dupes.length > 0,
+    mixed, suspect, dupes, orphans,
+    hasIssue: mixed.length > 0 || suspect.length > 0 || dupes.length > 0 || orphans.length > 0,
   };
+}
+
+/* 从文件名里取版本号做成可比数值（1.10 > 1.9，靠字符串比较会选错） */
+function versionOf(fname) {
+  const m = String(fname).match(/[-_](\d+)\.(\d+)(?:\.(\d+))?/);
+  return m ? (+m[1]) * 1e6 + (+m[2]) * 1e3 + (+(m[3] || 0)) : 0;
 }
 
 /* 交叉核对：文件名判断 vs jar 内部元数据。
@@ -212,4 +255,4 @@ function crossCheck(instDir, opt) {
   return { total: n, agree, noMeta, mismatch };
 }
 
-module.exports = { auditInstance, crossCheck, fromName, baseName, familyOf, instanceLoader };
+module.exports = { auditInstance, crossCheck, fromName, baseName, familyOf, instanceLoader, versionOf };

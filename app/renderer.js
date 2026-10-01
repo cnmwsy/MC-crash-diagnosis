@@ -1212,15 +1212,39 @@ function renderResult(hit, cul, f, plan, also, audit){
       L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">? 疑似混装 · ${audit.suspect.length} 个（读不到内部声明文件，把握不大）</div>`);
       L.push(audit.suspect.map(m => { badFiles.push(m.file); return item(m.file); }).join("<br>"));
     }
+    /* 跨加载器的"重复"（同一模组的 fabric 版 + neoforge 版）不是真的重复 ——
+       在 Forge 实例里这两版**都**是错的，都会被移走，不存在"留一版"这回事。
+       那种情况交给下面的「移走后模组会消失」预警说，不在这里误导人。 */
+    const orphFiles = new Set();
+    (audit.orphans || []).forEach(o => o.files.forEach(f => orphFiles.add(f)));
     if(audit.dupes && audit.dupes.length){
-      L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${audit.dupes.length} 组（同一个模组装了两份，加载器会直接拒绝启动，保留新的删旧的）</div>`);
-      L.push(audit.dupes.map(d => {
-        const keep = pickNewer(d.files);
-        d.files.forEach(f => { if (f !== keep) badFiles.push(f); });
-        return d.files.map(f => item(f) + (f === keep
-          ? `<span style="color:#6fbf6f;font-size:10px"> ← 留这版（${mtimeOf(f)}）</span>`
-          : `<span style="color:var(--warn,#e0a34a);font-size:10px"> ← 删这版（${mtimeOf(f)}）</span>`)).join("　+　");
-      }).join("<br>"));
+      const real = audit.dupes.filter(d => !d.files.every(f => orphFiles.has(f)));
+      if(real.length){
+        L.push(`<div style="color:var(--warn,#e0a34a);margin:6px 0 4px">⚠ 重复模组 · ${real.length} 组（同一个模组装了两份，加载器会因为 mod id 重复直接拒绝启动，保留新的删旧的）</div>`);
+        L.push(real.map(d => {
+          const keep = pickNewer(d.files);
+          d.files.forEach(f => { if (f !== keep) badFiles.push(f); });
+          return d.files.map(f => item(f) + (f === keep
+            ? `<span style="color:#6fbf6f;font-size:10px"> ← 留这版（${mtimeOf(f)}）</span>`
+            : `<span style="color:var(--warn,#e0a34a);font-size:10px"> ← 删这版（${mtimeOf(f)}）</span>`)).join("　+　");
+        }).join("<br>"));
+      }
+    }
+
+    /* 「整组会被移走」预警。
+       一份 mod 在整合包里常有多加载器版本（CurseForge 把 -fabric-/-forge-/
+       -neoforge- 都下下来）。在 Forge 实例里这些"别的加载器版本"全都会被判成
+       混装要移走；如果**一个都不剩**，隔离完这个模组就从整合包里彻底没了 ——
+       而玩家要的是"换成能用的那版"，不是"把这个模组删了"。
+       玩家实例里就撞上了：BiomesOPlenty 装了 fabric + neoforge 两版，没有 forge 版。 */
+    if(audit.orphans && audit.orphans.length){
+      L.push(`<div style="color:var(--warn,#e0a34a);margin:8px 0 4px">⚠⚠ 这 ${audit.orphans.length} 个模组移走后会从整合包里消失</div>`);
+      L.push(audit.orphans.map(o =>
+        o.files.map(esc).join("　+　") +
+        `<br><span style="color:var(--txt-faint);font-size:10px">` +
+        `　　你现在没装能用的 ${esc(audit.instanceLoader || "本加载器")} 版本。` +
+        `移走只是腾地方，得去装一个能用的版本回来才是真的修好。</span>`
+      ).join("<br>"));
     }
 
     if(L.length){
@@ -1337,12 +1361,22 @@ function renderResult(hit, cul, f, plan, also, audit){
     const files = LAST_AUDIT_BAD || [];
     if(!files.length){ toast("没有要隔离的文件"); return; }
     const first = files[0];
+    /* 二次确认里必须点明"整个模组会消失"的那几组。
+       这是多模组场景下最容易被忽略的事：移走 fabric 版 + neoforge 版，
+       而你没装 forge 版，模组就没了。移之前说清楚，别等移完才发现。 */
+    const orph = ((LAST_RESULT && LAST_RESULT.audit) || {}).orphans || [];
+    const warnBlock = orph.length
+      ? '\n\n★ 注意：这 ' + orph.length + ' 个模组移走后，会从整合包里彻底消失\n' +
+        '  （你现在没装能用的 ' + ((LAST_RESULT.audit || {}).instanceLoader || '') + ' 版本）：\n' +
+        orph.map(o => '    ' + o.files.join('\n         + ')).join('\n') +
+        '\n  移走只是腾地方，之后得去装一个能用的版本回来。'
+      : '';
     if(!confirm(
       '把 ' + files.length + ' 个有问题的模组移出 mods 文件夹：\n\n' +
       files.slice(0, 8).map(f => '  · ' + f).join('\n') +
       (files.length > 8 ? '\n  …还有 ' + (files.length - 8) + ' 个' : '') +
       '\n\n它们会被移到实例根目录的「方块智算-待处理」文件夹里，\n' +
-      '随时可以点「全部还原」搬回来。\n\n继续？'
+      '随时可以点「全部还原」搬回来。' + warnBlock + '\n\n继续？'
     )) return;
     bq.disabled = true; bq.textContent = "正在隔离…";
     try{
