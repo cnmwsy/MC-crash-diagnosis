@@ -1766,6 +1766,72 @@ function findCulprit(text){
   const t = String(text);
   let m, hit = null;
 
+/* ── 第 0 种：Forge 栈帧里的 TRANSFORMER/<modid>@<ver>/ ──
+     这是 Forge 崩溃报告里**最硬**的元凶信号：栈帧自己标了类属于哪个模组。
+         at TRANSFORMER/puppet_bosses@1.0.0/net.lichaohong.puppetbosses...PuppetGuardRenderer
+            at TRANSFORMER/geckolib@5.4.5/software.bernie.geckolib.cache.BakedAnimationCache
+            at TRANSFORMER/minecraft@1.21.11/net.minecraft.client.renderer.LevelRenderer
+     取"第一个不是框架/库的"。geckolib 是渲染库、minecraft 是本体，都排掉。
+
+     ⚠️ 2026-10-07 踩了两次坑，都记在这：
+       ① 先试的"从 ~[xxx.jar] 里找第一个不像库的"。结果 geckolib /
+          forge-...-client / client-...-srg 全被当成了元凶 —— 因为剥完版本号
+          剩下的名字跟黑名单对不上（geckolib-forge-1.21.11 不等于 geckolib）。
+       ② 中间还给正则加了 (?!!) 想排除感叹号，结果 Forge 报告的标准格式
+          **就是** ~[xxx.jar!/:版本]，等于把唯一正确的线索自己排掉了。
+     栈帧里的 modid 是 Forge 自己给的，不用猜。 */
+  const FRAME_MOD = /\bat\s+(?:TRANSFORMER|SECURE-BOOTSTRAP|FML)\/([A-Za-z0-9_.+\-]+)@[\d.]+\//g;
+  const LIB_ID = /^(minecraft|forge|neoforge|fabric|fabricloader|fmlloader|fmlcore|fml_|modlauncher|coremods|bootstrap|bootstraplauncher|securemodules|securejar|securejarhandler|javafmllanguage|lowcodelanguage|eventbus|mixin|gson|log4j|slf4j|netty|fastutil|datafixerupper|brigadier|authlib|guava|oshi|joml|trove4j|jopt|xml|commons-lang3|jna|jinput|soundsystem|paulscode|lwjgl|glfw|stb|openal|zstd|llvm|nativeimage|svm|cpu|graal|truffle|polyglot|geckolib|geckolib-forge|client|server|srg|mcp|minecraft-merged)$/i;
+  let fm;
+  while((fm = FRAME_MOD.exec(t)) !== null){
+    /* 栈帧里给的是**全限定名**：com.google.gson / net.minecraftforge.forge /
+       cpw.mods.modlauncher。黑名单里存的是短名（gson / forge / modlauncher），
+       直接比对一个都拦不住 —— 得先剥掉包名前缀。 */
+    const raw = fm[1];
+    const lastSeg = raw.split('.').pop();
+    if(LIB_ID.test(raw) || LIB_ID.test(lastSeg)) continue;
+    const ls = t.lastIndexOf('\n', fm.index) + 1;
+    const le = t.indexOf('\n', fm.index);
+    hit = { id: lastSeg, fullId: raw,
+            ev: t.slice(ls, le < 0 ? undefined : le).trim().slice(0, 150), from: 'frame' };
+    break;
+  }
+
+  /* ── 第 1 种：FML 模组加载失败报告自带的 -- MOD x -- 块 ──
+     自带 Mod File 绝对路径，模组名和文件一步到位。 */
+  if(!hit){
+    m = t.match(/^-- MOD ([A-Za-z0-9_.\-]{2,}) --$/m);
+    if(m && !NOT_A_MOD.test(m[1])) hit = { id: m[1], ev: m[0].trim() };
+  }
+
+  /* ── 第 2 种：~[xxx.jar!/:版本]（栈帧没标 modid 时的兜底）── */
+  if(!hit){
+    m = t.match(/~\[([A-Za-z0-9_.+\-]+)\.jar/g);
+    if(m){
+      const seen2 = new Set();
+      for(const full of m){
+        const name = full.replace(/~\[/, '').replace(/\.jar$/i, '');
+        if(seen2.has(name)) continue;
+        seen2.add(name);
+        /* 同样要剥前缀：client-1.20.1-...-srg 的基名不是 client-xxx-数字，
+           只剥末尾数字会剩下 "client-1.20.1-20230612.114412-srg" 跟黑名单对不上。 */
+        const base = name.replace(/[-_]?\d[\d.+]*$/, '').replace(/^client$/i, 'client') || name;
+        const head = base.split('-')[0].toLowerCase();
+        if(LIB_ID.test(name) || LIB_ID.test(base) || LIB_ID.test(head)) continue;
+        const at = t.indexOf(full);
+        const ls = t.lastIndexOf('\n', at) + 1, le = t.indexOf('\n', at);
+        hit = { id: base, jar: name + '.jar',
+                ev: t.slice(ls, le < 0 ? undefined : le).trim().slice(0, 150), from: 'stack' };
+        break;
+      }
+    }
+  }
+
+  if(!hit){
+    m = t.match(/Mixin\s*\[\s*([A-Za-z0-9_.\-]{2,})\.mixins\.json[\s\S]{0,200}?FAILED/i);
+    if(m && !NOT_A_MOD.test(m[1])) hit = { id:m[1], ev:m[0].trim().slice(0,150) };
+  }
+
   /* ── 第 0 种：Forge 模组加载失败标准报告 ──
      优先度最高：它自带 Mod File 绝对路径，模组名和文件一步到位。
      格式（-- MOD x -- / Details / Mod File / Failure message / Mod Version）：

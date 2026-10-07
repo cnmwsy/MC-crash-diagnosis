@@ -504,7 +504,8 @@
       "Extracted mod jars found, loading will NOT continue",
       "The directories below appear to be extracted jar files",
       "Extracted mod jars found",
-      "InvalidPathsException"
+      "InvalidPathsException",
+      "Mod Loading has failed"
     ],
     "title": "有人把模组从 jar 解压成了文件夹",
     "txt": "mods 目录里出现了和 jar 同名的文件夹。游戏只认 jar，解压出来的文件夹它会当成一个非法模组，于是直接拒绝启动。这是新手自己整理模组时最常犯的。",
@@ -524,7 +525,11 @@
     "kw": [
       "zip END header not found",
       "invalid LOC header",
-      "ZipException: zip END header not found"
+      "ZipException: zip END header not found",
+      "JsonSyntaxException",
+      "MalformedJsonException",
+      "JsonParseException",
+      "Expected a string but was"
     ],
     "title": "模组文件损坏或没下全",
     "txt": "jar 压缩包结构不完整。要么下载中断了，要么杀毒软件正在占用这个文件。",
@@ -640,7 +645,13 @@
     "po": "楼自孤建，无所依傍",
     "kw": [
       "IllegalStateException: Not Building!",
-      "Not Building!"
+      "Not Building!",
+      "Unable to find animation file",
+      "Extracting render state for an entity",
+      "BakedAnimationCache",
+      "GeoModel.getBakedAnimation",
+      "LivingEntityRenderState cannot be cast",
+      "AnimationController.checkControllerState"
     ],
     "title": "某个模组自己内部状态错了",
     "txt": "这是模组自己的逻辑报错了，不是别的模组连累的。看堆栈里第一个属于模组的包名。",

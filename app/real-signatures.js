@@ -128,8 +128,14 @@ const SIG = [
     cat: '加载器',
     name: '加载器异常（安装损坏）',
     src: 'D',
-    /* Fabric 侧：配置目录缺失 */
-    kw: ['InvalidPathsException'],
+    kw: [
+      'InvalidPathsException',
+      /* 玩家真机 4 份 FML 报告都是这句 "java.lang.Exception: Mod Loading has failed"，
+           但它只是壳，真正的原因在后面的 Caused by 里。
+           ⚠️ Coremods 那条归 part 1（LOADER MISMATCH）了，别重复加 ——
+           add-sig.js 会因为跨卦重复词直接拒绝执行。 */
+      'Mod Loading has failed',
+    ],
   },
 
   /* ── 6. 内存不足 ── */
@@ -193,6 +199,49 @@ const SIG = [
     kw: [
       'requires minecraft',
       'Currently, minecraft is',
+    ],
+  },
+
+  /* ── 6b. GeckoLib 自定义实体崩溃 ──
+     这是玩家真机上**出现频次最高的一类**（21 份报告里 13 份是它），
+     之前一条卦都没覆盖，所以 App 一律报"这份报告里没有我认识的问题特征"。
+
+     典型形态：模组用 GeckoLib 做自定义实体渲染，运行时去取动画/模型文件，
+     但那个文件在 jar 里按约定路径找不到（GeoModel / BakedAnimationCache），
+     或者 RenderState 类型配错（ClassCastException），或者返回 null。
+     **这类错误几乎都是模组作者自己的资源打包/声明问题**，不是玩家能改的，
+     所以修复文案必须说清楚"这是模组的问题，只能等作者修或换版本"。 */
+  {
+    id: 'geckolib-entity',
+    gua: 'MOD BUG',
+    cat: 'Mod',
+    name: 'GeckoLib 自定义实体崩溃（模组自身问题）',
+    src: 'R',                                  // 玩家真机 13 份实测
+    srcUrl: '玩家实例 1.21.11-Forge_61.2.1 模组测试，2026-10-06 ~ 10-07 共 13 份报告',
+    kw: [
+      'Unable to find animation file',
+      'Extracting render state for an entity',
+      'BakedAnimationCache',
+      'GeoModel.getBakedAnimation',
+      'LivingEntityRenderState cannot be cast',
+      'AnimationController.checkControllerState',
+    ],
+    fix: '这是模组**自己**的问题，不是你装错了什么：模组要用的动画/模型文件没按 GeckoLib 的路径打进 jar，或者渲染状态类型配错了。你只能换这个模组的版本，或者等作者修复。',
+  },
+
+  /* ── 8b. 配置文件 JSON 坏了 ── */
+  {
+    id: 'bad-json-config',
+    gua: 'CORRUPT JAR',
+    cat: 'Mod',
+    name: '配置文件 JSON 损坏',
+    src: 'D',
+    srcUrl: '玩家真机 2026-10-07_05.42.53 报告（JsonParseException）',
+    kw: [
+      'JsonSyntaxException',
+      'MalformedJsonException',
+      'JsonParseException',
+      'Expected a string but was',
     ],
   },
 
