@@ -30,7 +30,16 @@ const sent = [];                       // 界面收到的事件
 const timers = [];                     // 主进程登记的 setInterval
 const fakeWin = {
   isDestroyed: () => false,
-  webContents: { send: (ch, payload) => sent.push({ ch, payload }) },
+  webContents: {
+    send: (ch, payload) => sent.push({ ch, payload }),
+    /* ⚠️ 2026-10-15 补：main.js 加了导航/新窗口/webview 三道拦截，
+       都在 createWindow 里挂 win.webContents 上。桩里缺 .on，
+       加载真实 main.js 时直接 TypeError 崩掉 —— 这是桩不完整，不是产品 bug，
+       但桩不全会让人误以为是新加的代码有问题，所以补齐。 */
+    on: () => {},
+    setWindowOpenHandler: () => {},
+    openDevTools: () => {},
+  },
   loadFile: () => {},
 };
 const electronStub = {

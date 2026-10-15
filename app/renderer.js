@@ -19,7 +19,18 @@ window.addEventListener('unhandledrejection', e => {
   const r = e.reason;
   window.__errs.push('未处理的 Promise: ' + ((r && r.message) ? r.message : String(r)));
 });
-const esc = s => String(s).replace(/[<>&]/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]));
+/* HTML 转义。⚠️ 2026-10-15 补全：原来只转 < > &，**不含 " ' ` =**。
+   标签文本里那三个够用，但一旦内容进到**属性值**（title="..." / data-xx="..."），
+   就能用 " 闭合属性、注入 onmouseover= 之类的事件处理器 —— 这是真的 XSS。
+   当时全仓只有三处进属性：游戏目录路径、mods 里的 jar 文件名，
+   而 Windows 的文件名和路径里不允许出现 "，所以那条路走不通 ——
+   **是 Windows 的字符集在替我挡着，不是代码**。这个假设很脆：
+   · 以后从 zip 里读模组列表（zip 内条目名可以有 "）
+   · 以后显示取自崩溃报告正文的字符串（报告是任意文本，不受字符集限制）
+   · 换到非 Windows 平台
+   任何一个成立就破。所以直接补全，别赌。 */
+const ESC_MAP = { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;", "`": "&#96;", "=": "&#61;" };
+const esc = s => String(s == null ? "" : s).replace(/[<>&"'`=]/g, c => ESC_MAP[c]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let GUA = [], REPORTS = [], CURRENT = null, OVERRIDE = null, SHOT = null, tt;

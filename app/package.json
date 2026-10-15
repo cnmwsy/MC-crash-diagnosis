@@ -1,6 +1,6 @@
 {
   "name": "block-smart-analyzer",
-  "version": "0.9.21",
+  "version": "0.9.22",
   "description": "Minecraft 智能诊断工具 · 内置算卦先生推演体验",
   "main": "main.js",
   "productName": "方块智算",

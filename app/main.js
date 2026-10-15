@@ -362,6 +362,31 @@ function createWindow() {
     win.loadFile('index.html');
   }
 
+  /* ── 导航与新窗口防护 ──
+     这个 App 永远只显示本地 index.html，一次也不该被导航到别处。
+     一旦被导航走（比如将来加了个能点开的链接、或者被注入的 HTML 触发跳转），
+     那个页面会通过 preload 拿到全部 25 个 API —— 包括
+     quarantine-mods（移动文件）、trash-folder（丢回收站）、read（读任意文件）。
+     所以两道都堵上，这是 Electron 官方推荐的第一道防线，
+     也是下面 isTrustedSender() 能起作用的前提。
+
+     ⚠️ 2026-10-15 补：原先一条都没有（REA 扫描报 sender_validation=0 时
+     顺带发现的）。当时还没被利用，纯粹是"还没走到那一步"，不等于安全。 */
+  const APP_ORIGIN = require('url').pathToFileURL(path.join(__dirname, 'index.html')).href;
+  const secLog = m => console.warn('[安全] ' + m);
+  win.webContents.on('will-navigate', (ev, url) => {
+    if (String(url).startsWith('file://') && String(url).includes('index.html')) return;
+    ev.preventDefault();
+    secLog('已拦截跳转：' + url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    /* 不在 App 内开新窗口。链接要开的话交给系统默认程序，
+       但本 App 现在根本不渲染任何外链，所以直接拦掉最省事。 */
+    secLog('已拦截新窗口请求：' + url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-attach-webview', (ev) => ev.preventDefault());
+
   /* 验证用：用 Electron 自己的 capturePage 出图。
      Win32 PrintWindow 抓这个窗口会失真（GPU 合成层取不到，格子渲染成蓝色、
      部分 DOM 直接丢帧），拿它截图会误判成 CSS bug。 */
@@ -427,6 +452,48 @@ app.whenReady().then(() => {
 });
 app.on('before-quit', () => { if (watchTimer) { clearInterval(watchTimer); watchTimer = null; } });
 app.on('window-all-closed', () => app.quit());
+
+/* ---------------- IPC 来源校验 ----------------
+   ⚠️ 2026-10-15 加。起因是一次外部扫描报告"26 个 ipcMain.handle 全都没有
+   做 sender 身份验证"—— 属实，一个都没做。
+
+   但要说清它到底防什么、不防什么，别自欺欺人：
+     · 防的是「**另一个页面**在调用我们的 IPC」—— 比如窗口被导航到恶意站点、
+       或者以后引入了 iframe/webview。
+     · **防不了 XSS**：XSS 是在 index.html 里跑的，sender 就是 index.html，
+       校验会放行。防 XSS 的是 renderer.js 里那个补全过的 esc()。
+     所以这是**纵深防御**，不是主防线。主防线是：
+       ① renderer 的 esc()（已补全 " ' ` =）
+       ② BrowserWindow 的 will-navigate / setWindowOpenHandler 拦截（已加）
+       ③ 这一层
+
+   为什么用包装而不是逐个改 26 个 handler：
+   逐个改要动 26 处、每个的第一参数都叫 _e（明确忽略），漏一个就等于没有，
+   而且 diff 大到没法 review。包装是**一处**改完全部生效，不可能漏。
+
+   注意必须在任何 ipcMain.handle() 之前安装，所以放在这一段的最前面。 */
+(function installSenderGuard(){
+  const APP_INDEX = require('url').pathToFileURL(path.join(__dirname, 'index.html')).href;
+  const isTrusted = (event) => {
+    try {
+      /* senderFrame 才是"是谁在发"，event.sender 是"哪个窗口"，
+         同一个窗口里的 iframe 是不同 senderFrame —— 这正是要拦的情况。 */
+      const u = (event.senderFrame && event.senderFrame.url) || '';
+      if (!u) return false;
+      return String(u).startsWith('file://') && decodeURIComponent(u).indexOf('index.html') >= 0;
+    } catch (e) { return false; }
+  };
+  const orig = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = function(channel, fn){
+    return orig(channel, function(event, ...args){
+      if (!isTrusted(event)){
+        console.warn('[安全] 拦下来自不可信页面的 IPC：' + channel);
+        return { ok: false, error: '调用来源不可信' };
+      }
+      return fn(event, ...args);
+    });
+  };
+})();
 
 /* ---------------- IPC ---------------- */
 // 版本号：界面右下角显示，用来确认跑的是哪一版
